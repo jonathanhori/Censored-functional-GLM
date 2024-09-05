@@ -1,0 +1,117 @@
+---
+title: "CensFuncGLM"
+author: "Jonathan Hori"
+date: "2024-09-05"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+library(tidyverse)
+library(fda)
+library(fdapace)
+library(pracma)
+library(prodlim)
+
+
+library(simsurv)
+
+```
+
+```{r}
+# medfly <- read_delim("./medfly1000.txt", delim = " ", col_names = FALSE) %>% 
+#   filter(!is.na(X1), X1 != 0) %>% 
+#   rename(id = X1,
+#          tot_laid = X2,
+#          )
+
+data("medfly25")
+
+medfly25 <- medfly25 %>% 
+  group_by(ID) %>% 
+  mutate(days_scaled = Days / 25) %>% 
+  print()
+
+ids <- unique(medfly25$ID)
+
+medfly25.matrix <- as.matrix(medfly25)
+
+
+```
+
+
+```{r}
+p <- 5
+# func_basis <- create.fourier.basis(nbasis = p)
+# #
+# plot(func_basis)
+
+time <- unique(medfly25$days_scaled)
+time
+func_basis <- fourier(time, nbasis = p)
+
+func_basis
+```
+
+
+```{r}
+# medfly25.matrix[, "ID"]
+
+data_processed <- matrix(ncol = ncol(medfly25.matrix) + ncol(func_basis))
+X <- matrix(ncol = ncol(func_basis) + 1)
+colnames(X) <- c("id", colnames(func_basis))
+for (id in ids) {
+  working_data <- medfly25.matrix[medfly25.matrix[, "ID"] == id, ]
+  data_transformed <- working_data[, "nEggs"] * func_basis
+  working_data <- cbind(working_data, data_transformed)
+  
+  data_processed <- rbind(data_processed, working_data)
+  
+  preds <- map(colnames(data_transformed),
+      function(col) {
+        trapz(working_data[, "days_scaled"], working_data[, col])
+      }) |> unlist()
+  
+  X <- rbind(X, c(id, preds))
+  
+  
+}
+
+X <- X[2:nrow(X), ]
+X
+
+as.data.frame(X)
+
+```
+
+
+```{r}
+
+surv_outcome <- simsurv(lambdas = 0.1, gammas = 1.5, 
+        betas = c(const = -0.5,
+                  sin1 = .1,
+                  cos1 = 0.2,
+                  sin2 = -.4,
+                  cos2 = .2), 
+        x = as.data.frame(X), maxt = 5)
+
+surv_outcome %>% summary
+
+mod_data <- cbind(surv_outcome, as.data.frame(X[, 1:p+1]))
+mod_data
+
+km_est <- prodlim(Hist(eventtime, status) ~ 1, data = mod_data)
+
+
+weights <- (1 - mod_data$status) / 
+  predict(km_est, times = mod_data$eventtime,
+        level.chaos = 2,
+        type = "surv")
+
+weights
+
+```
+
