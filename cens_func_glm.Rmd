@@ -10,24 +10,21 @@ knitr::opts_chunk$set(echo = TRUE)
 ```
 
 ```{r}
-library(tidyverse)
 library(fda)
 library(fdapace)
 library(pracma)
 library(prodlim)
+library(tidyverse)
+
 
 
 library(simsurv)
 
+source("./methods.R")
+
 ```
 
 ```{r}
-# medfly <- read_delim("./medfly1000.txt", delim = " ", col_names = FALSE) %>% 
-#   filter(!is.na(X1), X1 != 0) %>% 
-#   rename(id = X1,
-#          tot_laid = X2,
-#          )
-
 data("medfly25")
 
 medfly25 <- medfly25 %>% 
@@ -37,7 +34,7 @@ medfly25 <- medfly25 %>%
 
 ids <- unique(medfly25$ID)
 
-medfly25.matrix <- as.matrix(medfly25)
+# medfly25.matrix <- as.data.frame(medfly25)
 
 
 ```
@@ -45,21 +42,103 @@ medfly25.matrix <- as.matrix(medfly25)
 
 ```{r}
 p <- 5
-# func_basis <- create.fourier.basis(nbasis = p)
-# #
-# plot(func_basis)
 
-time <- unique(medfly25$days_scaled)
-time
-func_basis <- fourier(time, nbasis = p)
+func_basis <- create_basis(p, 
+                           unique(medfly25$days_scaled),
+                           "fourier")
 
 func_basis
 ```
 
 
 ```{r}
-# medfly25.matrix[, "ID"]
+process_functional_data <- function(ids,
+                                    fdata_time, 
+                                    fdata_vals, 
+                                    basis) {
+  data_wide <- bind_cols(id = ids,
+                         time_scaled = fdata_time,
+                         values = fdata_vals) %>% 
+    pivot_wider(names_from = time_scaled,
+                values_from = values) 
+  
+  functional_preds <- map(colnames(basis),
+                          function(x) {
+                            working_data <- data_wide[, 2:ncol(data_wide)] * basis[, x]
+                            bind_cols("id" = unique(ids), working_data) %>% 
+                              pivot_longer(cols = -id,
+                                           names_to = "time_scaled",
+                                           values_to = x) %>% 
+                              mutate(time_scaled = as.numeric(time_scaled)) %>% 
+                              group_by(id) %>% 
+                              # print() %>% 
+                              group_map(., ~ trapz(.x$time_scaled, pull(.x, x))) %>% 
+                              unlist()
+                          }
+  ) %>% 
+    bind_cols(unique(ids), .) 
+  
+  names(functional_preds) <- c("id", colnames(basis))
+  
+  return(functional_preds)
+  
+}
 
+fpreds <- process_functional_data(medfly25$ID,
+                                  medfly25$days_scaled,
+                                  medfly25$nEggs,
+                                  func_basis)
+```
+
+
+```{r}
+ids <- medfly25$ID
+
+fdata_time <- medfly25$days_scaled
+fdata_vals <- medfly25$nEggs
+data_wide <- bind_cols(id = ids,
+                       time_scaled = fdata_time,
+                       values = fdata_vals) %>% 
+  pivot_wider(names_from = time_scaled,
+              values_from = values) 
+
+data_wide <- medfly25 %>% 
+  select(-c(Days, nEggsRemain)) %>% 
+  pivot_wider(names_from = days_scaled,
+              values_from = nEggs) 
+
+map(colnames(func_basis),
+    function(x) {
+      working_data <- data_wide[, 2:ncol(data_wide)] * func_basis[, x]
+      bind_cols("id" = unique(ids), working_data) %>% 
+        pivot_longer(cols = -id,
+                     names_to = "time_scaled",
+                     values_to = x) %>% 
+        mutate(time_scaled = as.numeric(time_scaled)) %>% 
+        group_by(id) %>% 
+        # print() %>% 
+        group_map(., ~ trapz(.x$time_scaled, pull(.x, x))) %>% 
+        unlist()
+    }
+) %>% 
+  bind_cols() 
+
+working_data <- data_wide[, 2:ncol(data_wide)] * func_basis[, "sin1"]
+bind_cols("id" = unique(ids), working_data) %>% 
+  pivot_longer(cols = -id,
+               names_to = "time_scaled",
+               values_to = "sin1") %>% 
+  mutate(time_scaled = as.numeric(time_scaled)) %>% 
+  group_by(id) %>% 
+  group_map(., ~ trapz(.x$time_scaled, .x$sin1)
+  ) %>% unlist()
+
+func_basis[, "sin1"]
+data_wide[, 2:ncol(data_wide)]
+```
+
+
+```{r}
 data_processed <- matrix(ncol = ncol(medfly25.matrix) + ncol(func_basis))
 X <- matrix(ncol = ncol(func_basis) + 1)
 colnames(X) <- c("id", colnames(func_basis))
