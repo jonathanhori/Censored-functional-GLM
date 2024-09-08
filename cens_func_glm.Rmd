@@ -1,5 +1,5 @@
 ---
-title: "CensFuncGLM"
+title: "Functional GLMs for Time-to-event Data"
 author: "Jonathan Hori"
 date: "2024-09-05"
 output: html_document
@@ -9,40 +9,58 @@ output: html_document
 knitr::opts_chunk$set(echo = TRUE)
 ```
 
+
 ```{r}
 library(fda)
 library(fdapace)
 library(pracma)
 library(prodlim)
 library(tidyverse)
+```
 
 
-
+```{r}
 library(simsurv)
 
 source("./methods.R")
-
 ```
 
+## Setup data for IRLS
+
+Normalize time to the interval $[0, 1]$.
 ```{r}
 data("medfly25")
 
-medfly25 <- medfly25 %>% 
-  group_by(ID) %>% 
-  mutate(days_scaled = Days / 25) %>% 
+data_at_t0 <- medfly25 %>% 
+  distinct(ID, .keep_all = TRUE) %>% 
+  mutate(
+    Days = 0,
+    nEggs = 0
+    ) %>% 
   print()
 
-ids <- unique(medfly25$ID)
-
-# medfly25.matrix <- as.data.frame(medfly25)
-
-
+medfly25 <- medfly25 %>% 
+  bind_rows(data_at_t0) %>% 
+  arrange(ID, Days) %>% 
+  # group_by(ID) %>% 
+  mutate(days_scaled = Days / 25) %>% 
+  # group_by(ID) %>% 
+  # group_modify(~ add_row(.x, Days = 0, nEggs = 0, nEggsRemain = max(nEggsRemain), days_scaled = 0, .before = 0))
+  as.data.frame() %>% 
+  print()
 ```
 
 
+Set dimension of functional data
+
 ```{r}
 p <- 5
+```
 
+### Determine values of orthonormal basis for $L^2(dw)$
+
+
+```{r}
 func_basis <- create_basis(p, 
                            unique(medfly25$days_scaled),
                            "fourier")
@@ -51,45 +69,42 @@ func_basis
 ```
 
 
-```{r}
-process_functional_data <- function(ids,
-                                    fdata_time, 
-                                    fdata_vals, 
-                                    basis) {
-  data_wide <- bind_cols(id = ids,
-                         time_scaled = fdata_time,
-                         values = fdata_vals) %>% 
-    pivot_wider(names_from = time_scaled,
-                values_from = values) 
-  
-  functional_preds <- map(colnames(basis),
-                          function(x) {
-                            working_data <- data_wide[, 2:ncol(data_wide)] * basis[, x]
-                            bind_cols("id" = unique(ids), working_data) %>% 
-                              pivot_longer(cols = -id,
-                                           names_to = "time_scaled",
-                                           values_to = x) %>% 
-                              mutate(time_scaled = as.numeric(time_scaled)) %>% 
-                              group_by(id) %>% 
-                              # print() %>% 
-                              group_map(., ~ trapz(.x$time_scaled, pull(.x, x))) %>% 
-                              unlist()
-                          }
-  ) %>% 
-    bind_cols(unique(ids), .) 
-  
-  names(functional_preds) <- c("id", colnames(basis))
-  
-  return(functional_preds)
-  
-}
+### Compute functional predictors:
 
+
+```{r}
 fpreds <- process_functional_data(medfly25$ID,
                                   medfly25$days_scaled,
                                   medfly25$nEggs,
                                   func_basis)
+
+fpreds
 ```
 
+Final training data table. Note here we only have functional predictors, but we should join this table to baseline covariates.
+```{r}
+X <- fpreds %>% as.data.frame()
+```
+
+
+### Simulate time-to-event outcome for each subject in the data
+
+The survival probability will depend on the functional predictors.
+
+```{r}
+surv_outcome <- simsurv(lambdas = 0.1, gammas = 1.5, 
+        betas = c(const = -0.5,
+                  sin1 = .1,
+                  cos1 = 0.2,
+                  sin2 = -.4,
+                  cos2 = .2), 
+        x = X, maxt = 5)
+
+surv_outcome %>% summary
+
+mod_data <- cbind(surv_outcome, as.data.frame(X[, 1:p+1]))
+mod_data
+```
 
 ```{r}
 ids <- medfly25$ID
@@ -167,30 +182,21 @@ as.data.frame(X)
 ```
 
 
+
+### Estimate $\hat{G}(\cdot)$.
+
 ```{r}
-
-surv_outcome <- simsurv(lambdas = 0.1, gammas = 1.5, 
-        betas = c(const = -0.5,
-                  sin1 = .1,
-                  cos1 = 0.2,
-                  sin2 = -.4,
-                  cos2 = .2), 
-        x = as.data.frame(X), maxt = 5)
-
-surv_outcome %>% summary
-
-mod_data <- cbind(surv_outcome, as.data.frame(X[, 1:p+1]))
-mod_data
-
-km_est <- prodlim(Hist(eventtime, status) ~ 1, data = mod_data)
+km_est <- prodlim(Hist(eventtime, status) ~ 1, data = surv_outcome)
 
 
-weights <- (1 - mod_data$status) / 
-  predict(km_est, times = mod_data$eventtime,
-        level.chaos = 2,
-        type = "surv")
 
-weights
+weights <- calc_ipc_weights(km_est,
+                            surv_outcome$status,
+                            surv_outcome$eventtime)
+
+weights[1:40]
 
 ```
+
+# Estimate coefficients $\beta$
 
