@@ -56,3 +56,27 @@ calc_ipc_weights <- function(surv_fn_estimator,
             level.chaos = 2,
             type = "surv")
 }
+
+
+
+calc_eta <- function(beta, data) {
+  data %*% beta
+}
+
+calc_mu <- function(eta) {
+  exp(eta) / (1 + exp(eta))
+}
+
+calc_gprime <- function(mu) {
+  mu * (1 - mu)
+}
+
+
+calc_D <- function(data_matrix,
+                   gprime,
+                   sigma_sq,
+                   weights) {
+  data_matrix * rep(gprime, times = ncol(data_matrix)) / 
+    rep(sigma_sq, times = ncol(data_matrix)) * 
+    rep(weights, times = ncol(data_matrix))
+}

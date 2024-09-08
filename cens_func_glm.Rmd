@@ -2,7 +2,9 @@
 title: "Functional GLMs for Time-to-event Data"
 author: "Jonathan Hori"
 date: "2024-09-05"
-output: html_document
+output: 
+  html_document:
+    toc: true
 ---
 
 ```{r setup, include=FALSE}
@@ -27,6 +29,8 @@ source("./methods.R")
 
 ## Setup data for IRLS
 
+Add additional row per subject at t0. 
+
 Normalize time to the interval $[0, 1]$.
 ```{r}
 data("medfly25")
@@ -36,18 +40,17 @@ data_at_t0 <- medfly25 %>%
   mutate(
     Days = 0,
     nEggs = 0
-    ) %>% 
-  print()
+    )
+
+head(data_at_t0)
 
 medfly25 <- medfly25 %>% 
   bind_rows(data_at_t0) %>% 
   arrange(ID, Days) %>% 
-  # group_by(ID) %>% 
   mutate(days_scaled = Days / 25) %>% 
-  # group_by(ID) %>% 
-  # group_modify(~ add_row(.x, Days = 0, nEggs = 0, nEggsRemain = max(nEggsRemain), days_scaled = 0, .before = 0))
-  as.data.frame() %>% 
-  print()
+  as.data.frame() 
+
+head(medfly25)
 ```
 
 
@@ -59,7 +62,9 @@ p <- 5
 
 ### Determine values of orthonormal basis for $L^2(dw)$
 
+With $p = 5$, we have the fourier basis $\{1, \sqrt{2}\sin(2\pi t), \sqrt{2}\cos(2\pi t), \sqrt{2}\sin(2\pi 2t), \sqrt{2}\cos(2\pi 2t)\}$.
 
+Evaluate this basis for $t\in[0, 1]$.
 ```{r}
 func_basis <- create_basis(p, 
                            unique(medfly25$days_scaled),
@@ -69,8 +74,9 @@ func_basis
 ```
 
 
-### Compute functional predictors:
+### Compute functional predictors
 
+Calculate $\varepsilon_j^{(i)} = \int X_i(t) \rho_j(t) d w(t) = \int X_i(t) \rho_j(t) dt$ using trapezoidal integration.
 
 ```{r}
 fpreds <- process_functional_data(medfly25$ID,
@@ -83,7 +89,7 @@ fpreds
 
 Final training data table. Note here we only have functional predictors, but we should join this table to baseline covariates.
 ```{r}
-X <- fpreds %>% as.data.frame()
+X <- fpreds[2: ncol(fpreds)] %>% as.matrix()
 ```
 
 
@@ -100,88 +106,10 @@ surv_outcome <- simsurv(lambdas = 0.1, gammas = 1.5,
                   cos2 = .2), 
         x = X, maxt = 5)
 
+head(surv_outcome)
+
 surv_outcome %>% summary
-
-mod_data <- cbind(surv_outcome, as.data.frame(X[, 1:p+1]))
-mod_data
 ```
-
-```{r}
-ids <- medfly25$ID
-
-fdata_time <- medfly25$days_scaled
-fdata_vals <- medfly25$nEggs
-data_wide <- bind_cols(id = ids,
-                       time_scaled = fdata_time,
-                       values = fdata_vals) %>% 
-  pivot_wider(names_from = time_scaled,
-              values_from = values) 
-
-data_wide <- medfly25 %>% 
-  select(-c(Days, nEggsRemain)) %>% 
-  pivot_wider(names_from = days_scaled,
-              values_from = nEggs) 
-
-map(colnames(func_basis),
-    function(x) {
-      working_data <- data_wide[, 2:ncol(data_wide)] * func_basis[, x]
-      bind_cols("id" = unique(ids), working_data) %>% 
-        pivot_longer(cols = -id,
-                     names_to = "time_scaled",
-                     values_to = x) %>% 
-        mutate(time_scaled = as.numeric(time_scaled)) %>% 
-        group_by(id) %>% 
-        # print() %>% 
-        group_map(., ~ trapz(.x$time_scaled, pull(.x, x))) %>% 
-        unlist()
-    }
-) %>% 
-  bind_cols() 
-
-working_data <- data_wide[, 2:ncol(data_wide)] * func_basis[, "sin1"]
-bind_cols("id" = unique(ids), working_data) %>% 
-  pivot_longer(cols = -id,
-               names_to = "time_scaled",
-               values_to = "sin1") %>% 
-  mutate(time_scaled = as.numeric(time_scaled)) %>% 
-  group_by(id) %>% 
-  group_map(., ~ trapz(.x$time_scaled, .x$sin1)
-  ) %>% unlist()
-
-func_basis[, "sin1"]
-data_wide[, 2:ncol(data_wide)]
-```
-
-
-```{r}
-data_processed <- matrix(ncol = ncol(medfly25.matrix) + ncol(func_basis))
-X <- matrix(ncol = ncol(func_basis) + 1)
-colnames(X) <- c("id", colnames(func_basis))
-for (id in ids) {
-  working_data <- medfly25.matrix[medfly25.matrix[, "ID"] == id, ]
-  data_transformed <- working_data[, "nEggs"] * func_basis
-  working_data <- cbind(working_data, data_transformed)
-  
-  data_processed <- rbind(data_processed, working_data)
-  
-  preds <- map(colnames(data_transformed),
-      function(col) {
-        trapz(working_data[, "days_scaled"], working_data[, col])
-      }) |> unlist()
-  
-  X <- rbind(X, c(id, preds))
-  
-  
-}
-
-X <- X[2:nrow(X), ]
-X
-
-as.data.frame(X)
-
-```
-
-
 
 ### Estimate $\hat{G}(\cdot)$.
 
@@ -198,5 +126,37 @@ weights[1:40]
 
 ```
 
-# Estimate coefficients $\beta$
+
+## Estimate coefficients $\beta$
+
+
+```{r}
+y <- surv_outcome$status
+```
+
+
+```{r}
+V <- diag(nrow = nrow(X))
+```
+
+
+```{r}
+# beta <- solve(t(X) %*% X) %*% t(X) %*% y
+beta <- rep(1, p)
+```
+
+
+```{r}
+gprime <- calc_eta(beta, X) %>% 
+  calc_mu() %>% 
+  calc_gprime()
+
+D <- calc_D(X, gprime, sigma_sq, weights)
+
+```
+
+Iteration
+```{r}
+
+```
 
