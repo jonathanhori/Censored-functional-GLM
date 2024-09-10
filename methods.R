@@ -26,7 +26,8 @@ process_functional_data <- function(ids,
   
   functional_preds <- map(colnames(basis),
                           function(x) {
-                            working_data <- data_wide[, 2:ncol(data_wide)] * basis[, x]
+                            working_data <- data_wide[, 2:ncol(data_wide)] * 
+                              basis[, x]
                             bind_cols("id" = unique(ids), working_data) %>% 
                               pivot_longer(cols = -id,
                                            names_to = "time_scaled",
@@ -34,7 +35,8 @@ process_functional_data <- function(ids,
                               mutate(time_scaled = as.numeric(time_scaled)) %>% 
                               group_by(id) %>% 
                               # print() %>% 
-                              group_map(., ~ trapz(.x$time_scaled, pull(.x, x))) %>% 
+                              group_map(., 
+                                        ~ trapz(.x$time_scaled, pull(.x, x))) %>% 
                               unlist()
                           }
   ) %>% 
@@ -69,6 +71,25 @@ calc_mu <- function(eta) {
 
 calc_gprime <- function(mu) {
   mu * (1 - mu)
+}
+
+
+estimate_sigma_sq <- function(mu,
+                              outcome_table,
+                              dis
+) {
+  # Use kernel smoothing to estimate the variance function.
+  # epsilon_sq <- (outcome_table$status - mu) ^ 2
+  
+  if (dis == "bernoulli") {
+    sigma_sq <- mu * (1 - mu)
+  }
+  return(sigma_sq)
+  
+  # Todo: Determine proper method. Estimate weights and manually compute linear   
+  #   combination with epsilon_sq, or fit local regression model using some package
+  # Prioritize speed in approach.
+  
 }
 
 

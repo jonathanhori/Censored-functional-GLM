@@ -12,7 +12,7 @@ knitr::opts_chunk$set(echo = TRUE)
 ```
 
 
-```{r}
+```{r message=FALSE}
 library(fda)
 library(fdapace)
 library(pracma)
@@ -22,8 +22,12 @@ library(tidyverse)
 
 
 ```{r}
+library(ggplot2)
 library(simsurv)
+```
 
+
+```{r}
 source("./methods.R")
 ```
 
@@ -53,8 +57,23 @@ medfly25 <- medfly25 %>%
 head(medfly25)
 ```
 
+```{r}
+medfly25 |> 
+  filter(ID <= 10) |> 
+  ggplot() + 
+  geom_line(aes(x = days_scaled,
+                  y = nEggs, 
+                group = ID), linetype = 2) +
+  geom_smooth(aes(x = days_scaled,
+                  y = nEggs)) +
+  labs(x = "Time rescaled",
+       y = "Number of eggs",
+       title = "Mean egg laying curve with first 10 medfly egg laying curves")
+```
 
-Set dimension of functional data
+
+Set desired dimension of functional data for dimension reduction. Determine
+this value to minimize AIC. (AIC todo)
 
 ```{r}
 p <- 5
@@ -62,7 +81,13 @@ p <- 5
 
 ### Determine values of orthonormal basis for $L^2(dw)$
 
-With $p = 5$, we have the fourier basis $\{1, \sqrt{2}\sin(2\pi t), \sqrt{2}\cos(2\pi t), \sqrt{2}\sin(2\pi 2t), \sqrt{2}\cos(2\pi 2t)\}$.
+With $p = 5$, we have the fourier basis $\{1, \sqrt{2}\sin(2\pi t), \sqrt{2}\cos(2\pi t), \sqrt{2}\sin(2\pi 2t), \sqrt{2}\cos(2\pi 2t)\}$. The function `fda::fourier` by default creates an odd number of basis functions.
+
+Todo: determine approach for eigenfunction estimation. 
+- Using subsample? If computation is too intensive.
+- Censoring not necessary to account for, since functional data all measured prior to landmarking. But interest in a landmark time moving closer to censoring time?
+- Bspline as eigenfunction estimator.
+- Compared to Bspline as smoothing $X(t)$.
 
 Evaluate this basis for $t\in[0, 1]$.
 ```{r}
@@ -78,6 +103,8 @@ func_basis
 
 Calculate $\varepsilon_j^{(i)} = \int X_i(t) \rho_j(t) d w(t) = \int X_i(t) \rho_j(t) dt$ using trapezoidal integration.
 
+Todo: function needs to be updated to not use tidyverse syntax for large datasets.
+
 ```{r}
 fpreds <- process_functional_data(medfly25$ID,
                                   medfly25$days_scaled,
@@ -89,7 +116,11 @@ fpreds
 
 Final training data table. Note here we only have functional predictors, but we should join this table to baseline covariates.
 ```{r}
-X <- fpreds[2: ncol(fpreds)] %>% as.matrix()
+X <- bind_cols(intercept = rep(1, nrow(fpreds)),
+               fpreds[2: ncol(fpreds)]) |> 
+                 as.data.frame()
+
+head(X)
 ```
 
 
@@ -97,14 +128,18 @@ X <- fpreds[2: ncol(fpreds)] %>% as.matrix()
 
 The survival probability will depend on the functional predictors.
 
+Simulate outcomes from Weibull distribution with shape parameter $\gamma$ and scale parameter $\lambda$.
+
 ```{r}
 surv_outcome <- simsurv(lambdas = 0.1, gammas = 1.5, 
-        betas = c(const = -0.5,
+        betas = c(intercept = 0,
+                  const = -0.5,
                   sin1 = .1,
                   cos1 = 0.2,
                   sin2 = -.4,
                   cos2 = .2), 
-        x = X, maxt = 5)
+        x = X, 
+        maxt = 5)
 
 head(surv_outcome)
 
@@ -115,7 +150,6 @@ surv_outcome %>% summary
 
 ```{r}
 km_est <- prodlim(Hist(eventtime, status) ~ 1, data = surv_outcome)
-
 
 
 weights <- calc_ipc_weights(km_est,
@@ -134,29 +168,131 @@ weights[1:40]
 y <- surv_outcome$status
 ```
 
-
-```{r}
-V <- diag(nrow = nrow(X))
-```
-
-
 ```{r}
 # beta <- solve(t(X) %*% X) %*% t(X) %*% y
-beta <- rep(1, p)
+beta <- rep(1, p + 1)
 ```
 
 
 ```{r}
-gprime <- calc_eta(beta, X) %>% 
-  calc_mu() %>% 
-  calc_gprime()
+mu <- calc_eta(beta, as.matrix(X)) |>  
+  calc_mu()
 
+gprime <- calc_gprime(mu)
+```
+
+
+### Conditional variance estimation
+
+**** Rely on result for $Var(y)$ if $y$ is Bernoulli (known). Kernel smoothing 
+not required since $g(\cvert)$ is known.
+
+Do we require $\lVert \beta \rVert = 1$ for identifiability? (Müller).
+
+Appears no bandwidth selection procedure in Müller fGLM paper, but method suggested in Chiou & Müller (1999).
+
+```{r}
+library(locpol)
+
+sigma_sq <- estimate_sigma_sq(mu,
+                  surv_outcome,
+                  "beroulli") 
+
+```
+
+```{r}
+# sigma_sq <- rep(1, nrow(X))
+V <- diag(sigma_sq)
+```
+
+
+
+```{r}
 D <- calc_D(X, gprime, sigma_sq, weights)
-
 ```
 
-Iteration
-```{r}
 
+
+### Fit model
+
+Todo: Finish and put into `methods.R`.
+```{r}
+fit_cens_fglm <- function(design_matrix, 
+                          outcome_matrix,
+                          max_iter = 10000,
+                          tol = 0.0001) {
+  
+  X <- as.matrix(design_matrix)
+  y <- as.matrix(outcome_matrix) # needs "status" and "eventtime" cols
+  
+  # Estimate KM 
+  km_est <- prodlim(Hist(eventtime, status) ~ 1, data = y)
+  weights <- calc_ipc_weights(km_est,
+                            y$status,
+                            y$eventtime)
+  
+  n <- nrow(X)
+  L <- ncol(X)
+  
+  # initialize values at starting iteration
+  beta_0 <- rep(1, L)
+  sigma_sq_0 <- rep(1, n)
+  V_0 <- diag(sigma_sq_0)
+  mu_0 <- calc_eta(beta_0, X) |>  
+    calc_mu()
+  gprime_0 <- calc_gprime(mu_0)
+  D_0 <- calc_D(X, gprime_0, sigma_sq_0, weights)
+  
+  # Values to update during each iteration
+  beta_curr <- beta_0
+  sigma_sq_curr <- sigma_sq_0
+  V_curr <- V_0
+  mu_curr <- mu_0
+  gprime_curr <- gprime_0
+  D_curr <- D_0
+  
+  diff <- rep(1, L)
+  while (all(diff > tol) && it <= max_iter) {
+    print(it)
+    print(beta_curr)
+    
+    # Update sigma_sq using kernel smoothing
+    sigma_sq_curr <- estimate_sigma_sq(mu,
+                  surv_outcome,
+                  "beroulli") 
+    
+    # Update mean and linear predictor
+    mu_curr <- calc_eta(beta_curr, as.matrix(X)) |>  
+      calc_mu()
+    gprime_curr <- calc_gprime(mu_curr)
+    
+    # Update V, D
+    V_curr <- diag(sigma_sq_curr)
+    D <- calc_D(X, gprime_curr, sigma_sq_curr, weights)
+    
+    # Update beta
+    # involves matrix inverse times vector
+    beta <- beta_old
+    
+  
+    it <- it + 1
+    diff <- abs(beta - beta_curr)
+  }
+  
+  results <- list(
+    "beta" = beta_curr,
+    "mu" = mu_curr,
+    "sigma_sq" = sigma_sq_curr,
+    "n_iter" = it
+  )
+  
+  
+}
+```
+
+
+
+```{r, eval = F}
+fit_cens_fglm(X, surv_outcome)
 ```
 
