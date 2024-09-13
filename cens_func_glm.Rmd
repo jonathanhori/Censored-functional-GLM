@@ -31,6 +31,11 @@ library(simsurv)
 source("./methods.R")
 ```
 
+```{r}
+set.seed(123)
+```
+
+
 ## Setup data for IRLS
 
 Add additional row per subject at t0. 
@@ -52,10 +57,22 @@ medfly25 <- medfly25 %>%
   bind_rows(data_at_t0) %>% 
   arrange(ID, Days) %>% 
   mutate(days_scaled = Days / 25) %>% 
+  group_by(ID) |> 
+  mutate(
+    eggs_laid_by_subject = sum(nEggs)
+  ) |> 
+  ungroup() |> 
+  filter(eggs_laid_by_subject != 0) |> 
   as.data.frame() 
 
 head(medfly25)
 ```
+
+```{r}
+medfly25 |> filter(ID == 157)
+```
+
+
 
 ```{r}
 medfly25 |> 
@@ -113,15 +130,25 @@ fpreds <- process_functional_data(medfly25$ID,
 
 fpreds
 ```
+```{r}
+fpreds |> filter(const == 0)
+```
+
+
 
 Final training data table. Note here we only have functional predictors, but we should join this table to baseline covariates.
 ```{r}
-X <- bind_cols(intercept = rep(1, nrow(fpreds)),
+mod_data <- bind_cols(intercept = rep(1, nrow(fpreds)),
                fpreds[2: ncol(fpreds)]) |> 
                  as.data.frame()
 
-head(X)
+head(mod_data)
 ```
+
+```{r}
+mod_data
+```
+
 
 
 ### Simulate time-to-event outcome for each subject in the data
@@ -131,6 +158,7 @@ The survival probability will depend on the functional predictors.
 Simulate outcomes from Weibull distribution with shape parameter $\gamma$ and scale parameter $\lambda$.
 
 ```{r}
+set.seed(123)
 surv_outcome <- simsurv(lambdas = 0.1, gammas = 1.5, 
         betas = c(intercept = 0,
                   const = -0.5,
@@ -138,7 +166,7 @@ surv_outcome <- simsurv(lambdas = 0.1, gammas = 1.5,
                   cos1 = 0.2,
                   sin2 = -.4,
                   cos2 = .2), 
-        x = X, 
+        x = mod_data, 
         maxt = 5)
 
 head(surv_outcome)
@@ -148,7 +176,7 @@ surv_outcome %>% summary
 
 ### Estimate $\hat{G}(\cdot)$.
 
-```{r}
+```{r, eval = F}
 km_est <- prodlim(Hist(eventtime, status) ~ 1, data = surv_outcome)
 
 
@@ -164,17 +192,17 @@ weights[1:40]
 ## Estimate coefficients $\beta$
 
 
-```{r}
+```{r, eval = F}
 y <- surv_outcome$status
 ```
 
-```{r}
+```{r, eval = F}
 # beta <- solve(t(X) %*% X) %*% t(X) %*% y
 beta <- rep(1, p + 1)
 ```
 
 
-```{r}
+```{r, eval = F}
 mu <- calc_eta(beta, as.matrix(X)) |>  
   calc_mu()
 
@@ -191,29 +219,29 @@ Do we require $\lVert \beta \rVert = 1$ for identifiability? (Müller).
 
 Appears no bandwidth selection procedure in Müller fGLM paper, but method suggested in Chiou & Müller (1999).
 
-```{r}
+```{r, eval = F}
 library(locpol)
 
 sigma_sq <- estimate_sigma_sq(mu,
                   surv_outcome,
-                  "beroulli") 
+                  "bernoulli") 
 
 ```
 
-```{r}
+```{r, eval = F}
 # sigma_sq <- rep(1, nrow(X))
 V <- diag(sigma_sq)
 ```
 
 
 
-```{r}
+```{r, eval = F}
 D <- calc_D(X, gprime, sigma_sq, weights)
 ```
 
 
 
-### Fit model
+## Fit model
 
 Todo: Finish and put into `methods.R`.
 ```{r}
@@ -226,18 +254,18 @@ fit_cens_fglm <- function(design_matrix,
   y <- as.matrix(outcome_matrix) # needs "status" and "eventtime" cols
   
   # Estimate KM 
-  km_est <- prodlim(Hist(eventtime, status) ~ 1, data = y)
+  km_est <- prodlim(Hist(eventtime, status) ~ 1, data = as.data.frame(y))
   weights <- calc_ipc_weights(km_est,
-                            y$status,
-                            y$eventtime)
+                            y[, "status"],
+                            y[, "eventtime"])
   
   n <- nrow(X)
   L <- ncol(X)
   
   # initialize values at starting iteration
-  beta_0 <- rep(1, L)
+  beta_0 <- solve(t(X) %*% X) %*% t(X) %*% y[, "status"] #rep(1, L)
   sigma_sq_0 <- rep(1, n)
-  V_0 <- diag(sigma_sq_0)
+  # V_0 <- diag(sigma_sq_0)
   mu_0 <- calc_eta(beta_0, X) |>  
     calc_mu()
   gprime_0 <- calc_gprime(mu_0)
@@ -246,37 +274,45 @@ fit_cens_fglm <- function(design_matrix,
   # Values to update during each iteration
   beta_curr <- beta_0
   sigma_sq_curr <- sigma_sq_0
-  V_curr <- V_0
+  # V_curr <- V_0
   mu_curr <- mu_0
   gprime_curr <- gprime_0
   D_curr <- D_0
   
   diff <- rep(1, L)
-  while (all(diff > tol) && it <= max_iter) {
-    print(it)
-    print(beta_curr)
-    
-    # Update sigma_sq using kernel smoothing
-    sigma_sq_curr <- estimate_sigma_sq(mu,
-                  surv_outcome,
-                  "beroulli") 
+  it <- 1
+  while (any(diff > tol) && it <= max_iter) {
+    # print(it)
+    # print(beta_curr)
     
     # Update mean and linear predictor
-    mu_curr <- calc_eta(beta_curr, as.matrix(X)) |>  
+    mu_curr <- calc_eta(beta_curr, X) |>  
       calc_mu()
     gprime_curr <- calc_gprime(mu_curr)
     
+    # Update sigma_sq using kernel smoothing
+    sigma_sq_curr <- estimate_sigma_sq(mu_curr,
+                                       y,
+                                       "bernoulli") 
+    
+    
     # Update V, D
-    V_curr <- diag(sigma_sq_curr)
-    D <- calc_D(X, gprime_curr, sigma_sq_curr, weights)
+    # V_curr <- diag(c(sigma_sq_curr))
+    D_curr <- calc_D(X, gprime_curr, sqrt(sigma_sq_curr), weights)
     
     # Update beta
     # involves matrix inverse times vector
-    beta <- beta_old
-    
+    M <- t(D_curr) %*% diag(c(sigma_sq_curr) ^ (-1/2)) %*% D_curr
+    beta <- beta_curr + solve(M, tol = -1) %*% 
+      t(D_curr) %*% diag(c(sigma_sq_curr) ^ (-1/2)) %*% 
+      (y[, "status"] - mu_curr)
+    # print(beta)
+  
   
     it <- it + 1
     diff <- abs(beta - beta_curr)
+    beta_curr <- beta
+    # print(diff)
   }
   
   results <- list(
@@ -292,7 +328,23 @@ fit_cens_fglm <- function(design_matrix,
 
 
 
-```{r, eval = F}
-fit_cens_fglm(X, surv_outcome)
+```{r}
+
+mod_results <- fit_cens_fglm(mod_data, surv_outcome)
+
+mod_data[15, ]
+```
+
+
+```{r}
+mod_results$beta
+
+c(intercept = 0,
+                  const = -0.5,
+                  sin1 = .1,
+                  cos1 = 0.2,
+                  sin2 = -.4,
+                  cos2 = .2)
+
 ```
 

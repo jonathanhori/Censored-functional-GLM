@@ -561,13 +561,13 @@ head(surv_outcome)</code></pre>
 ## 5  5         5      0
 ## 6  6         5      0</code></pre>
 <pre class="r"><code>surv_outcome %&gt;% summary</code></pre>
-<pre><code>##        id        eventtime         status       
-##  Min.   :  1   Min.   :0.242   Min.   :0.00000  
-##  1st Qu.:198   1st Qu.:5.000   1st Qu.:0.00000  
-##  Median :395   Median :5.000   Median :0.00000  
-##  Mean   :395   Mean   :4.808   Mean   :0.09379  
-##  3rd Qu.:592   3rd Qu.:5.000   3rd Qu.:0.00000  
-##  Max.   :789   Max.   :5.000   Max.   :1.00000</code></pre>
+<pre><code>##        id        eventtime          status       
+##  Min.   :  1   Min.   :0.1819   Min.   :0.00000  
+##  1st Qu.:198   1st Qu.:5.0000   1st Qu.:0.00000  
+##  Median :395   Median :5.0000   Median :0.00000  
+##  Mean   :395   Mean   :4.8089   Mean   :0.08872  
+##  3rd Qu.:592   3rd Qu.:5.0000   3rd Qu.:0.00000  
+##  Max.   :789   Max.   :5.0000   Max.   :1.00000</code></pre>
 </div>
 <div id="estimate-hatgcdot." class="section level3">
 <h3>Estimate <span class="math inline">\(\hat{G}(\cdot)\)</span>.</h3>
@@ -579,25 +579,22 @@ weights &lt;- calc_ipc_weights(km_est,
                             surv_outcome$eventtime)
 
 weights[1:40]</code></pre>
-<pre><code>##  [1] 1.103497 1.103497 1.103497 1.103497 1.103497 1.103497 1.103497 1.103497
-##  [9] 1.103497 1.103497 1.103497 1.103497 1.103497 1.103497 0.000000 1.103497
-## [17] 1.103497 1.103497 1.103497 1.103497 1.103497 1.103497 1.103497 1.103497
-## [25] 0.000000 1.103497 1.103497 1.103497 1.103497 1.103497 0.000000 1.103497
-## [33] 1.103497 1.103497 1.103497 1.103497 1.103497 1.103497 1.103497 1.103497</code></pre>
+<pre><code>##  [1] 1.097357 1.097357 1.097357 1.097357 1.097357 1.097357 1.097357 1.097357
+##  [9] 1.097357 1.097357 1.097357 1.097357 1.097357 1.097357 1.097357 1.097357
+## [17] 1.097357 1.097357 1.097357 1.097357 1.097357 1.097357 0.000000 1.097357
+## [25] 1.097357 1.097357 1.097357 1.097357 1.097357 1.097357 0.000000 1.097357
+## [33] 1.097357 1.097357 1.097357 1.097357 1.097357 1.097357 1.097357 1.097357</code></pre>
 </div>
 </div>
 <div id="estimate-coefficients-beta" class="section level2">
 <h2>Estimate coefficients <span class="math inline">\(\beta\)</span></h2>
 <pre class="r"><code>y &lt;- surv_outcome$status</code></pre>
-<pre class="r"><code>sigma_sq &lt;- rep(1, nrow(X))
-V &lt;- diag(sigma_sq)</code></pre>
 <pre class="r"><code># beta &lt;- solve(t(X) %*% X) %*% t(X) %*% y
 beta &lt;- rep(1, p + 1)</code></pre>
-<pre class="r"><code>gprime &lt;- calc_eta(beta, as.matrix(X)) |&gt;  
-  calc_mu() |&gt;
-  calc_gprime()
+<pre class="r"><code>mu &lt;- calc_eta(beta, as.matrix(X)) |&gt;  
+  calc_mu()
 
-D &lt;- calc_D(X, gprime, sigma_sq, weights)</code></pre>
+gprime &lt;- calc_gprime(mu)</code></pre>
 <div id="conditional-variance-estimation" class="section level3">
 <h3>Conditional variance estimation</h3>
 <p>**** Rely on result for <span class="math inline">\(Var(y)\)</span>
@@ -609,16 +606,12 @@ smoothing not required since <span class="math inline">\(g(\cvert)\)</span> is k
 method suggested in Chiou &amp; Müller (1999).</p>
 <pre class="r"><code>library(locpol)
 
-estimate_sigma_sq &lt;- function(mu,
-                              outcome_table) {
-  # Use kernel smoothing to estimate the variance function.
-  epsilon_sq &lt;- (outcome_table$status - mu) ^ 2
-  
-  # Todo: Determine proper method. Estimate weights and manually compute linear   
-  #   combination with epsilon_sq, or fit local regression model using some package
-  # Prioritize speed in approach.
-  
-}</code></pre>
+sigma_sq &lt;- estimate_sigma_sq(mu,
+                  surv_outcome,
+                  &quot;bernoulli&quot;) </code></pre>
+<pre class="r"><code># sigma_sq &lt;- rep(1, nrow(X))
+V &lt;- diag(sigma_sq)</code></pre>
+<pre class="r"><code>D &lt;- calc_D(X, gprime, sigma_sq, weights)</code></pre>
 </div>
 <div id="fit-model" class="section level3">
 <h3>Fit model</h3>
@@ -644,36 +637,55 @@ estimate_sigma_sq &lt;- function(mu,
   beta_0 &lt;- rep(1, L)
   sigma_sq_0 &lt;- rep(1, n)
   V_0 &lt;- diag(sigma_sq_0)
-  gprime_0 &lt;- calc_eta(beta_0, X) |&gt;  
-    calc_mu() |&gt; 
-    calc_gprime()
+  mu_0 &lt;- calc_eta(beta_0, X) |&gt;  
+    calc_mu()
+  gprime_0 &lt;- calc_gprime(mu_0)
   D_0 &lt;- calc_D(X, gprime_0, sigma_sq_0, weights)
   
   # Values to update during each iteration
   beta_curr &lt;- beta_0
   sigma_sq_curr &lt;- sigma_sq_0
   V_curr &lt;- V_0
+  mu_curr &lt;- mu_0
   gprime_curr &lt;- gprime_0
   D_curr &lt;- D_0
   
   diff &lt;- rep(1, L)
   while (all(diff &gt; tol) &amp;&amp; it &lt;= max_iter) {
+    print(it)
+    print(beta_curr)
+    
     # Update sigma_sq using kernel smoothing
+    sigma_sq_curr &lt;- estimate_sigma_sq(mu,
+                  surv_outcome,
+                  &quot;beroulli&quot;) 
     
-    
-    # Update linear predictor
-    
+    # Update mean and linear predictor
+    mu_curr &lt;- calc_eta(beta_curr, as.matrix(X)) |&gt;  
+      calc_mu()
+    gprime_curr &lt;- calc_gprime(mu_curr)
     
     # Update V, D
+    V_curr &lt;- diag(sigma_sq_curr)
+    D_curr &lt;- calc_D(X, gprime_curr, sigma_sq_curr, weights)
     
     # Update beta
     # involves matrix inverse times vector
-    
-    
+    M &lt;- t(D_curr) %*% (V ^ (-1/2)) %*% D_curr
+    beta &lt;- beta_old %*% solve(M) %*% 
+      t(D) %*% (V ^ (-1/2)) %*% (y$status - mu_curr)
+  
   
     it &lt;- it + 1
     diff &lt;- abs(beta - beta_curr)
   }
+  
+  results &lt;- list(
+    &quot;beta&quot; = beta_curr,
+    &quot;mu&quot; = mu_curr,
+    &quot;sigma_sq&quot; = sigma_sq_curr,
+    &quot;n_iter&quot; = it
+  )
   
   
 }</code></pre>

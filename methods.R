@@ -76,8 +76,7 @@ calc_gprime <- function(mu) {
 
 estimate_sigma_sq <- function(mu,
                               outcome_table,
-                              dis
-) {
+                              dis) {
   # Use kernel smoothing to estimate the variance function.
   # epsilon_sq <- (outcome_table$status - mu) ^ 2
   
@@ -101,3 +100,5 @@ calc_D <- function(data_matrix,
     rep(sigma_sq, times = ncol(data_matrix)) * 
     rep(weights, times = ncol(data_matrix))
 }
+
+
