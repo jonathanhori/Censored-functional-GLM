@@ -141,8 +141,9 @@ Final training data table. Note here we only have functional predictors, but we 
 mod_data <- bind_cols(intercept = rep(1, nrow(fpreds)),
                fpreds[2: ncol(fpreds)]) |> 
                  as.data.frame()
-
+dat <- as.matrix(mod_data)
 head(mod_data)
+
 ```
 
 ```{r}
@@ -197,13 +198,13 @@ y <- surv_outcome$status
 ```
 
 ```{r, eval = F}
-# beta <- solve(t(X) %*% X) %*% t(X) %*% y
-beta <- rep(1, p + 1)
+beta <- solve(t(dat) %*% dat) %*% t(dat) %*% y
+# beta <- rep(1, p + 1)
 ```
 
 
 ```{r, eval = F}
-mu <- calc_eta(beta, as.matrix(X)) |>  
+mu <- calc_eta(beta, as.matrix(dat)) |>  
   calc_mu()
 
 gprime <- calc_gprime(mu)
@@ -280,36 +281,49 @@ fit_cens_fglm <- function(design_matrix,
   D_curr <- D_0
   
   diff <- rep(1, L)
-  it <- 1
+  it <- 0
   while (any(diff > tol) && it <= max_iter) {
-    # print(it)
-    # print(beta_curr)
+    it <- it + 1
+    print(it)
+    print(beta_curr)
     
     # Update mean and linear predictor
+    eta <- calc_eta(beta_curr, X)
+    # print(eta)
+    
     mu_curr <- calc_eta(beta_curr, X) |>  
       calc_mu()
+    
+    # print(mu)
     gprime_curr <- calc_gprime(mu_curr)
+    
+    
+    # print(mu_curr)
     
     # Update sigma_sq using kernel smoothing
     sigma_sq_curr <- estimate_sigma_sq(mu_curr,
                                        y,
                                        "bernoulli") 
+    # print(mu_curr)
+    
+    # print(paste0('variance matches gprime: ', 
+                 # all(sigma_sq_curr == gprime_curr)))
     
     
     # Update V, D
     # V_curr <- diag(c(sigma_sq_curr))
-    D_curr <- calc_D(X, gprime_curr, sqrt(sigma_sq_curr), weights)
+    D_curr <- calc_D(X, gprime_curr, sigma_sq_curr, weights)
     
     # Update beta
     # involves matrix inverse times vector
-    M <- t(D_curr) %*% diag(c(sigma_sq_curr) ^ (-1/2)) %*% D_curr
+    # M <- t(D_curr) %*% D_curr
+    M <- calc_I(X, gprime_curr, sigma_sq_curr, weights)
+    print(M)
     beta <- beta_curr + solve(M, tol = -1) %*% 
       t(D_curr) %*% diag(c(sigma_sq_curr) ^ (-1/2)) %*% 
       (y[, "status"] - mu_curr)
     # print(beta)
-  
-  
-    it <- it + 1
+
     diff <- abs(beta - beta_curr)
     beta_curr <- beta
     # print(diff)
@@ -329,6 +343,22 @@ fit_cens_fglm <- function(design_matrix,
 
 
 ```{r}
+c(gprime ^ 2 * weights / sigma_sq)
+t(dat) %*% diag(c(gprime ^ 2 * weights / sigma_sq / nrow(dat))) %*% dat
+gprime == sigma_sq
+
+gprime ^ 2 * weights / sigma_sq
+gprime
+
+dat #*rep(gprime, times = ncol(dat))
+rep(gprime, times = ncol(dat))
+data_matrix * rep(gprime, times = ncol(data_matrix)) / 
+    rep(sqrt(sigma_sq_curr), times = ncol(data_matrix)) * 
+    rep(weights, times = ncol(data_matrix))
+
+A <- randn(5, 3)
+
+# A * rep(1:5, times = 3) / 
 
 mod_results <- fit_cens_fglm(mod_data, surv_outcome)
 
@@ -339,7 +369,7 @@ mod_data[15, ]
 ```{r}
 mod_results$beta
 
-c(intercept = 0,
+ c(intercept = 0,
                   const = -0.5,
                   sin1 = .1,
                   cos1 = 0.2,
