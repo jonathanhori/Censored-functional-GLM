@@ -98,16 +98,27 @@ calc_D <- function(data_matrix,
                    weights) {
   data_matrix * rep(gprime, times = ncol(data_matrix)) / 
     rep(sqrt(sigma_sq), times = ncol(data_matrix)) * 
-    rep(weights, times = ncol(data_matrix)) / nrow(data_matrix)
+    rep(weights, times = ncol(data_matrix)) #* nrow(data_matrix)
 }
 
-calc_I <- function(data_matrix,
+calc_I_beta <- function(data_matrix,
                    gprime,
                    sigma_sq,
                    weights) {
   t(data_matrix) %*% 
     diag(c(gprime ^ 2 * weights / sigma_sq)) %*%
-    data_matrix #/ nrow(data_matrix)
+    data_matrix / nrow(data_matrix)
 }
+
+calc_Gamma_beta <- function(data_matrix,
+                        gprime,
+                        sigma_sq,
+                        weights) {
+  t(data_matrix) %*% 
+    diag(c(gprime ^ 2 * weights ^ 2 / sigma_sq)) %*%
+    data_matrix / nrow(data_matrix)
+}
+
+
 
 

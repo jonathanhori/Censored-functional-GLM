@@ -161,7 +161,7 @@ Simulate outcomes from Weibull distribution with shape parameter $\gamma$ and sc
 ```{r}
 set.seed(123)
 surv_outcome <- simsurv(lambdas = 0.1, gammas = 1.5, 
-        betas = c(intercept = 0,
+        betas = c(intercept = 0.5,
                   const = -0.5,
                   sin1 = .1,
                   cos1 = 0.2,
@@ -177,7 +177,7 @@ surv_outcome %>% summary
 
 ### Estimate $\hat{G}(\cdot)$.
 
-```{r, eval = F}
+```{r, eval = F, include = F}
 km_est <- prodlim(Hist(eventtime, status) ~ 1, data = surv_outcome)
 
 
@@ -193,17 +193,17 @@ weights[1:40]
 ## Estimate coefficients $\beta$
 
 
-```{r, eval = F}
+```{r, eval = F, include = F}
 y <- surv_outcome$status
 ```
 
-```{r, eval = F}
+```{r, eval = F, include = F}
 beta <- solve(t(dat) %*% dat) %*% t(dat) %*% y
 # beta <- rep(1, p + 1)
 ```
 
 
-```{r, eval = F}
+```{r, eval = F, include = F}
 mu <- calc_eta(beta, as.matrix(dat)) |>  
   calc_mu()
 
@@ -220,7 +220,7 @@ Do we require $\lVert \beta \rVert = 1$ for identifiability? (Müller).
 
 Appears no bandwidth selection procedure in Müller fGLM paper, but method suggested in Chiou & Müller (1999).
 
-```{r, eval = F}
+```{r, eval = F, include = F}
 library(locpol)
 
 sigma_sq <- estimate_sigma_sq(mu,
@@ -229,16 +229,18 @@ sigma_sq <- estimate_sigma_sq(mu,
 
 ```
 
-```{r, eval = F}
+```{r, eval = F, include = F}
 # sigma_sq <- rep(1, nrow(X))
 V <- diag(sigma_sq)
 ```
 
 
 
-```{r, eval = F}
+```{r, eval = F, include = F}
 D <- calc_D(X, gprime, sigma_sq, weights)
 ```
+
+
 
 
 
@@ -249,7 +251,7 @@ Todo: Finish and put into `methods.R`.
 fit_cens_fglm <- function(design_matrix, 
                           outcome_matrix,
                           max_iter = 10000,
-                          tol = 0.0001) {
+                          tol = 1e-8) {
   
   X <- as.matrix(design_matrix)
   y <- as.matrix(outcome_matrix) # needs "status" and "eventtime" cols
@@ -284,47 +286,40 @@ fit_cens_fglm <- function(design_matrix,
   it <- 0
   while (any(diff > tol) && it <= max_iter) {
     it <- it + 1
-    print(it)
-    print(beta_curr)
+    # print(it)
+    # print(beta_curr)
     
     # Update mean and linear predictor
     eta <- calc_eta(beta_curr, X)
-    # print(eta)
-    
+
     mu_curr <- calc_eta(beta_curr, X) |>  
       calc_mu()
     
-    # print(mu)
     gprime_curr <- calc_gprime(mu_curr)
     
-    
-    # print(mu_curr)
-    
-    # Update sigma_sq using kernel smoothing
+    # Update sigma_sq (possibly using kernel smoothing)
     sigma_sq_curr <- estimate_sigma_sq(mu_curr,
                                        y,
                                        "bernoulli") 
-    # print(mu_curr)
-    
-    # print(paste0('variance matches gprime: ', 
-                 # all(sigma_sq_curr == gprime_curr)))
-    
     
     # Update V, D
-    # V_curr <- diag(c(sigma_sq_curr))
     D_curr <- calc_D(X, gprime_curr, sigma_sq_curr, weights)
     
+    # Calculate covariance matrix
+    I_beta <- calc_I(X, gprime_curr, sigma_sq_curr, weights)
+    Gamma_beta <- calc_Gamma_beta(X, gprime_curr, sigma_sq_curr, weights)
+    Gamma_beta_inv <- chol2inv(chol(Gamma_beta))
+    
+    Theta <- I_beta %*% Gamma_beta_inv %*% I_beta
+    Theta_inv <- chol2inv(chol(Theta))
+    
     # Update beta
-    # involves matrix inverse times vector
-    # M <- t(D_curr) %*% D_curr
-    M <- calc_I(X, gprime_curr, sigma_sq_curr, weights)
-    print(M)
-    beta <- beta_curr + solve(M, tol = -1) %*% 
+    beta <- beta_curr + Theta_inv %*% 
       t(D_curr) %*% diag(c(sigma_sq_curr) ^ (-1/2)) %*% 
       (y[, "status"] - mu_curr)
     # print(beta)
 
-    diff <- abs(beta - beta_curr)
+    diff <- abs(beta - beta_curr) / beta
     beta_curr <- beta
     # print(diff)
   }
@@ -338,6 +333,22 @@ fit_cens_fglm <- function(design_matrix,
   
   
 }
+```
+
+```{r}
+mod_results$beta #|> exp()
+
+c(intercept = 0.5,
+                  const = -0.5,
+                  sin1 = .1,
+                  cos1 = 0.2,
+                  sin2 = -.4,
+                  cos2 = .2)
+```
+
+
+```{r}
+mod_results <- fit_cens_fglm(mod_data, surv_outcome)
 ```
 
 
@@ -360,7 +371,6 @@ A <- randn(5, 3)
 
 # A * rep(1:5, times = 3) / 
 
-mod_results <- fit_cens_fglm(mod_data, surv_outcome)
 
 mod_data[15, ]
 ```
