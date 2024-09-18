@@ -141,14 +141,38 @@ Final training data table. Note here we only have functional predictors, but we 
 mod_data <- bind_cols(intercept = rep(1, nrow(fpreds)),
                fpreds[2: ncol(fpreds)]) |> 
                  as.data.frame()
-dat <- as.matrix(mod_data)
+# dat <- as.matrix(mod_data)
 head(mod_data)
 
 ```
 
+Alternatively, simulate non-functional predictors
+
 ```{r}
-mod_data
+set.seed(123)
+
+n <- 500
+
+p1 <- 0.75
+p2 <- 0.5
+
+x1 <- rbinom(n, 1, p1)
+x2 <- rbinom(n, 1, p2)
+x3 <- rnorm(n)
+
+mod_data <- bind_cols(
+  intercept = rep(1, n),
+  x1 = x1,
+  x2 = x2,
+  x3 = x3
+) |> 
+  as.data.frame()
+
+dat <- as.matrix(mod_data)
+
+head(mod_data)
 ```
+
 
 
 
@@ -156,10 +180,49 @@ mod_data
 
 The survival probability will depend on the functional predictors.
 
+
+Simulate outcomes from binomial distribution.
+
+```{r}
+set.seed(123)
+betas_real <- c(intercept = 0.5,
+                const = -0.5,
+                sin1 = .1,
+                cos1 = 0.2,
+                sin2 = -.4,
+                cos2 = .2)
+
+eta <- dat %*% betas_real
+p <- calc_mu(eta)
+surv_outcome <- rbinom(nrow(dat), 1, p)
+surv_outcome <- data.frame(status = surv_outcome)
+```
+
+
+Simulate binomial outcomes using non-functional data
+
+```{r}
+set.seed(123)
+betas_real <- c(intercept = 0.5,
+                x1 = -0.5,
+                x2 = 0.1,
+                x3 = 0.2)
+
+eta <- dat %*% betas_real
+p <- calc_mu(eta)
+surv_outcome <- rbinom(nrow(dat), 1, p)
+surv_outcome <- data.frame(status = surv_outcome)
+
+surv_outcome %>% summary
+```
+
+
+
 Simulate outcomes from Weibull distribution with shape parameter $\gamma$ and scale parameter $\lambda$.
 
 ```{r}
 set.seed(123)
+
 surv_outcome <- simsurv(lambdas = 0.1, gammas = 1.5, 
         betas = c(intercept = 0.5,
                   const = -0.5,
@@ -175,75 +238,6 @@ head(surv_outcome)
 surv_outcome %>% summary
 ```
 
-### Estimate $\hat{G}(\cdot)$.
-
-```{r, eval = F, include = F}
-km_est <- prodlim(Hist(eventtime, status) ~ 1, data = surv_outcome)
-
-
-weights <- calc_ipc_weights(km_est,
-                            surv_outcome$status,
-                            surv_outcome$eventtime)
-
-weights[1:40]
-
-```
-
-
-## Estimate coefficients $\beta$
-
-
-```{r, eval = F, include = F}
-y <- surv_outcome$status
-```
-
-```{r, eval = F, include = F}
-beta <- solve(t(dat) %*% dat) %*% t(dat) %*% y
-# beta <- rep(1, p + 1)
-```
-
-
-```{r, eval = F, include = F}
-mu <- calc_eta(beta, as.matrix(dat)) |>  
-  calc_mu()
-
-gprime <- calc_gprime(mu)
-```
-
-
-### Conditional variance estimation
-
-**** Rely on result for $Var(y)$ if $y$ is Bernoulli (known). Kernel smoothing 
-not required since $g(\cvert)$ is known.
-
-Do we require $\lVert \beta \rVert = 1$ for identifiability? (Müller).
-
-Appears no bandwidth selection procedure in Müller fGLM paper, but method suggested in Chiou & Müller (1999).
-
-```{r, eval = F, include = F}
-library(locpol)
-
-sigma_sq <- estimate_sigma_sq(mu,
-                  surv_outcome,
-                  "bernoulli") 
-
-```
-
-```{r, eval = F, include = F}
-# sigma_sq <- rep(1, nrow(X))
-V <- diag(sigma_sq)
-```
-
-
-
-```{r, eval = F, include = F}
-D <- calc_D(X, gprime, sigma_sq, weights)
-```
-
-
-
-
-
 ## Fit model
 
 Todo: Finish and put into `methods.R`.
@@ -257,18 +251,18 @@ fit_cens_fglm <- function(design_matrix,
   y <- as.matrix(outcome_matrix) # needs "status" and "eventtime" cols
   
   # Estimate KM 
-  km_est <- prodlim(Hist(eventtime, status) ~ 1, data = as.data.frame(y))
-  weights <- calc_ipc_weights(km_est,
-                            y[, "status"],
-                            y[, "eventtime"])
+  # km_est <- prodlim(Hist(eventtime, status) ~ 1, data = as.data.frame(y))
+  # weights <- calc_ipc_weights(km_est,
+  #                           y[, "status"],
+  #                           y[, "eventtime"])
+  weights <- rep(1, nrow(y))
   
   n <- nrow(X)
   L <- ncol(X)
   
   # initialize values at starting iteration
-  beta_0 <- solve(t(X) %*% X) %*% t(X) %*% y[, "status"] #rep(1, L)
+  beta_0 <- solve(t(X) %*% X) %*% t(X) %*% y[, "status"]
   sigma_sq_0 <- rep(1, n)
-  # V_0 <- diag(sigma_sq_0)
   mu_0 <- calc_eta(beta_0, X) |>  
     calc_mu()
   gprime_0 <- calc_gprime(mu_0)
@@ -277,51 +271,90 @@ fit_cens_fglm <- function(design_matrix,
   # Values to update during each iteration
   beta_curr <- beta_0
   sigma_sq_curr <- sigma_sq_0
-  # V_curr <- V_0
   mu_curr <- mu_0
   gprime_curr <- gprime_0
   D_curr <- D_0
+  
+  # todo preallocate Theta, I, Gamma
   
   diff <- rep(1, L)
   it <- 0
   while (any(diff > tol) && it <= max_iter) {
     it <- it + 1
-    # print(it)
-    # print(beta_curr)
+    print(it)
+    print(beta_curr)
     
     # Update mean and linear predictor
-    eta <- calc_eta(beta_curr, X)
+    # eta <- calc_eta(beta_curr, X)
 
     mu_curr <- calc_eta(beta_curr, X) |>  
       calc_mu()
     
+    
+    # print(mu_curr |> summary())
+    
     gprime_curr <- calc_gprime(mu_curr)
+    
+    print(summary(gprime_curr))
     
     # Update sigma_sq (possibly using kernel smoothing)
     sigma_sq_curr <- estimate_sigma_sq(mu_curr,
                                        y,
                                        "bernoulli") 
     
+    print(summary(sigma_sq_curr))
+    
     # Update V, D
     D_curr <- calc_D(X, gprime_curr, sigma_sq_curr, weights)
     
-    # Calculate covariance matrix
-    I_beta <- calc_I(X, gprime_curr, sigma_sq_curr, weights)
-    Gamma_beta <- calc_Gamma_beta(X, gprime_curr, sigma_sq_curr, weights)
-    Gamma_beta_inv <- chol2inv(chol(Gamma_beta))
+    # # if weights are 1, then verify D'V^(-1/2) == X
+    # intermediate <- t(D_curr) %*% diag(c(1 / sqrt(sigma_sq_curr)))
+    # print(all.equal(t(intermediate), X))
+    # 
+    # print(t(intermediate)[0:10, ])
+    # print(X[0:10, ])
     
-    Theta <- I_beta %*% Gamma_beta_inv %*% I_beta
-    Theta_inv <- chol2inv(chol(Theta))
+    # print(all(gprime == sigma_sq))
+    # 
+    # print(all(c((gprime ^ 2) * weights / sigma_sq) == gprime))
+    # 
+    # print((gprime ^ 2) * weights / sigma_sq - gprime)
+    
+    # Calculate covariance matrix
+    I_beta <- calc_I_beta(X, gprime_curr, sigma_sq_curr, weights)
+    # Gamma_beta <- calc_Gamma_beta(X, gprime_curr, sigma_sq_curr, weights)
+    # Gamma_beta_inv <- chol2inv(chol(Gamma_beta)) #solve(Gamma_beta, tol = -1)
+
+    # print(I_beta)
+    # print(Gamma_beta)
+    
+    I_beta_inv <- chol2inv(chol(I_beta))
+
+    # Theta <- I_beta %*% Gamma_beta_inv %*% I_beta
+    # Theta_inv <- chol2inv(chol(Theta))
+    
+    Theta_inv <- I_beta_inv
+    
+    # print(all.equal(Theta, I_beta))
+    # 
+    # print(Theta)
+    # print(I_beta)
+    
+    # print(Theta == I_beta)
+    
+    # Theta_inv <- chol2inv(chol(I_beta))
     
     # Update beta
     beta <- beta_curr + Theta_inv %*% 
-      t(D_curr) %*% diag(c(sigma_sq_curr) ^ (-1/2)) %*% 
+      t(D_curr) %*% diag(c(1 / sqrt(sigma_sq_curr))) %*% 
       (y[, "status"] - mu_curr)
     # print(beta)
+    
+    # z_curr <- t(D_curr) %*% diag(c(1 / sqrt(sigma_sq_curr))) %*% beta_curr
+    # beta <- Theta_inv %*%
 
-    diff <- abs(beta - beta_curr) / beta
+    diff <- abs(beta - beta_curr) #/ beta
     beta_curr <- beta
-    # print(diff)
   }
   
   results <- list(
@@ -336,14 +369,18 @@ fit_cens_fglm <- function(design_matrix,
 ```
 
 ```{r}
-mod_results$beta #|> exp()
-
-c(intercept = 0.5,
-                  const = -0.5,
-                  sin1 = .1,
-                  cos1 = 0.2,
-                  sin2 = -.4,
-                  cos2 = .2)
+weights <- rep(1, nrow(surv_outcome))
+beta_0 <- rep(1, ncol(dat))
+mu_0 <- calc_eta(beta_0, dat) |>  
+    calc_mu()
+  gprime_0 <- calc_gprime(mu)
+  
+sigma_sq_curr <- estimate_sigma_sq(mu,
+                                       y,
+                                       "bernoulli")   
+rep(gprime_0, times = ncol(dat)) / 
+    rep(sigma_sq_curr, times = ncol(dat)) * #sqrt(sigma_sq_curr), times = ncol(dat)) * 
+    rep(weights, times = ncol(dat))
 ```
 
 
@@ -352,39 +389,13 @@ mod_results <- fit_cens_fglm(mod_data, surv_outcome)
 ```
 
 
+## Check output
 
 ```{r}
-c(gprime ^ 2 * weights / sigma_sq)
-t(dat) %*% diag(c(gprime ^ 2 * weights / sigma_sq / nrow(dat))) %*% dat
-gprime == sigma_sq
+mod_results$beta 
 
-gprime ^ 2 * weights / sigma_sq
-gprime
+# betas_real - mod_results$beta 
 
-dat #*rep(gprime, times = ncol(dat))
-rep(gprime, times = ncol(dat))
-data_matrix * rep(gprime, times = ncol(data_matrix)) / 
-    rep(sqrt(sigma_sq_curr), times = ncol(data_matrix)) * 
-    rep(weights, times = ncol(data_matrix))
-
-A <- randn(5, 3)
-
-# A * rep(1:5, times = 3) / 
-
-
-mod_data[15, ]
-```
-
-
-```{r}
-mod_results$beta
-
- c(intercept = 0,
-                  const = -0.5,
-                  sin1 = .1,
-                  cos1 = 0.2,
-                  sin2 = -.4,
-                  cos2 = .2)
-
+betas_real
 ```
 

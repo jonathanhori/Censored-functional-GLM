@@ -66,7 +66,8 @@ calc_eta <- function(beta, data) {
 }
 
 calc_mu <- function(eta) {
-  exp(eta) / (1 + exp(eta))
+  1 / (1 + exp(-eta))
+  # exp(eta) / (1 + exp(eta))
 }
 
 calc_gprime <- function(mu) {
@@ -80,10 +81,12 @@ estimate_sigma_sq <- function(mu,
   # Use kernel smoothing to estimate the variance function.
   # epsilon_sq <- (outcome_table$status - mu) ^ 2
   
-  if (dis == "bernoulli") {
-    sigma_sq <- mu * (1 - mu)
-  }
-  return(sigma_sq)
+  mu * (1 - mu)
+  
+  # if (dis == "bernoulli") {
+  #   sigma_sq <- mu * (1 - mu)
+  # }
+  # return(sigma_sq)
   
   # Todo: Determine proper method. Estimate weights and manually compute linear   
   #   combination with epsilon_sq, or fit local regression model using some package
@@ -98,7 +101,8 @@ calc_D <- function(data_matrix,
                    weights) {
   data_matrix * rep(gprime, times = ncol(data_matrix)) / 
     rep(sqrt(sigma_sq), times = ncol(data_matrix)) * 
-    rep(weights, times = ncol(data_matrix)) #* nrow(data_matrix)
+    rep(weights, times = ncol(data_matrix)) #/ 
+    # nrow(data_matrix)
 }
 
 calc_I_beta <- function(data_matrix,
@@ -107,7 +111,8 @@ calc_I_beta <- function(data_matrix,
                    weights) {
   t(data_matrix) %*% 
     diag(c(gprime ^ 2 * weights / sigma_sq)) %*%
-    data_matrix / nrow(data_matrix)
+    data_matrix / 
+    nrow(data_matrix)
 }
 
 calc_Gamma_beta <- function(data_matrix,
@@ -116,7 +121,8 @@ calc_Gamma_beta <- function(data_matrix,
                         weights) {
   t(data_matrix) %*% 
     diag(c(gprime ^ 2 * weights ^ 2 / sigma_sq)) %*%
-    data_matrix / nrow(data_matrix)
+    data_matrix / 
+    nrow(data_matrix)
 }
 
 
