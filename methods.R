@@ -66,12 +66,13 @@ calc_eta <- function(beta, data) {
 }
 
 calc_mu <- function(eta) {
-  1 / (1 + exp(-eta))
-  # exp(eta) / (1 + exp(eta))
+  # 1 / (1 + exp(-eta))
+  exp(eta) / (1 + exp(eta))
 }
 
 calc_gprime <- function(mu) {
   mu * (1 - mu)
+  # exp(eta) / (1 + exp(eta))^2
 }
 
 
@@ -109,20 +110,46 @@ calc_I_beta <- function(data_matrix,
                    gprime,
                    sigma_sq,
                    weights) {
-  t(data_matrix) %*% 
-    diag(c(gprime ^ 2 * weights / sigma_sq)) %*%
-    data_matrix / 
-    nrow(data_matrix)
+  I_beta <- matrix(0, nrow = ncol(data_matrix), ncol = ncol(data_matrix))
+  for (i in 1:nrow(data_matrix)) {
+    eet <- data_matrix[i, ] %*% t(data_matrix[i, ])
+    I_beta <- I_beta + 
+      weights[i] * gprime[i] ^ 2 / sigma_sq[i] / nrow(data_matrix) * 
+      eet
+  }
+  
+  # I_beta_alt <- t(data_matrix) %*%
+  #   diag(c(gprime ^ 2 * weights / sigma_sq)) %*%
+  #   data_matrix /
+  #   nrow(data_matrix)
+  # 
+  # print(I_beta)
+  # print(I_beta_alt)
+  # print(all.equal(I_beta, I_beta_alt))
+  
+  return(I_beta)
 }
 
 calc_Gamma_beta <- function(data_matrix,
                         gprime,
                         sigma_sq,
                         weights) {
-  t(data_matrix) %*% 
-    diag(c(gprime ^ 2 * weights ^ 2 / sigma_sq)) %*%
-    data_matrix / 
-    nrow(data_matrix)
+  
+  # Gamma_beta <- matrix(0, nrow = ncol(data_matrix), ncol = ncol(data_matrix))
+  # for (i in 1:nrow(data_matrix)) {
+  #   eet <- data_matrix[i, ] %*% t(data_matrix[i, ])
+  #   Gamma_beta <- Gamma_beta + 
+  #     weights[i] ^ 2 * gprime[i] ^ 2 / sigma_sq[i] / nrow(data_matrix) * 
+  #     eet
+  # }
+  
+  t(data_matrix) %*%
+    diag(c(sigma_sq)) %*%
+    # diag(c(gprime ^ 2 * weights ^ 2 / sigma_sq)) %*%
+    data_matrix #/
+    # nrow(data_matrix)
+  
+  # return(Gamma_beta)
 }
 
 

@@ -122,7 +122,7 @@ Calculate $\varepsilon_j^{(i)} = \int X_i(t) \rho_j(t) d w(t) = \int X_i(t) \rho
 
 Todo: function needs to be updated to not use tidyverse syntax for large datasets.
 
-```{r}
+```{r, eval = F}
 fpreds <- process_functional_data(medfly25$ID,
                                   medfly25$days_scaled,
                                   medfly25$nEggs,
@@ -130,14 +130,9 @@ fpreds <- process_functional_data(medfly25$ID,
 
 fpreds
 ```
-```{r}
-fpreds |> filter(const == 0)
-```
-
-
 
 Final training data table. Note here we only have functional predictors, but we should join this table to baseline covariates.
-```{r}
+```{r, eval = F}
 mod_data <- bind_cols(intercept = rep(1, nrow(fpreds)),
                fpreds[2: ncol(fpreds)]) |> 
                  as.data.frame()
@@ -154,7 +149,7 @@ set.seed(123)
 n <- 500
 
 p1 <- 0.75
-p2 <- 0.5
+p2 <- 0.1
 
 x1 <- rbinom(n, 1, p1)
 x2 <- rbinom(n, 1, p2)
@@ -183,7 +178,7 @@ The survival probability will depend on the functional predictors.
 
 Simulate outcomes from binomial distribution.
 
-```{r}
+```{r, eval = F}
 set.seed(123)
 betas_real <- c(intercept = 0.5,
                 const = -0.5,
@@ -203,10 +198,10 @@ Simulate binomial outcomes using non-functional data
 
 ```{r}
 set.seed(123)
-betas_real <- c(intercept = 0.5,
-                x1 = -0.5,
-                x2 = 0.1,
-                x3 = 0.2)
+betas_real <- c(intercept = 2,
+                x1 = -5,
+                x2 = 5,
+                x3 = 2)
 
 eta <- dat %*% betas_real
 p <- calc_mu(eta)
@@ -220,7 +215,7 @@ surv_outcome %>% summary
 
 Simulate outcomes from Weibull distribution with shape parameter $\gamma$ and scale parameter $\lambda$.
 
-```{r}
+```{r, eval = F}
 set.seed(123)
 
 surv_outcome <- simsurv(lambdas = 0.1, gammas = 1.5, 
@@ -245,7 +240,8 @@ Todo: Finish and put into `methods.R`.
 fit_cens_fglm <- function(design_matrix, 
                           outcome_matrix,
                           max_iter = 10000,
-                          tol = 1e-8) {
+                          tol = 1e-8,
+                          step = 0.1) {
   
   X <- as.matrix(design_matrix)
   y <- as.matrix(outcome_matrix) # needs "status" and "eventtime" cols
@@ -281,79 +277,57 @@ fit_cens_fglm <- function(design_matrix,
   it <- 0
   while (any(diff > tol) && it <= max_iter) {
     it <- it + 1
-    print(it)
+    # print(it)
     print(beta_curr)
     
     # Update mean and linear predictor
-    # eta <- calc_eta(beta_curr, X)
+    eta_curr <- calc_eta(beta_curr, X)
 
     mu_curr <- calc_eta(beta_curr, X) |>  
       calc_mu()
     
-    
-    # print(mu_curr |> summary())
-    
     gprime_curr <- calc_gprime(mu_curr)
-    
-    print(summary(gprime_curr))
     
     # Update sigma_sq (possibly using kernel smoothing)
     sigma_sq_curr <- estimate_sigma_sq(mu_curr,
                                        y,
                                        "bernoulli") 
     
-    print(summary(sigma_sq_curr))
+    V_curr <- diag(c(sigma_sq_curr))
     
     # Update V, D
     D_curr <- calc_D(X, gprime_curr, sigma_sq_curr, weights)
     
-    # # if weights are 1, then verify D'V^(-1/2) == X
-    # intermediate <- t(D_curr) %*% diag(c(1 / sqrt(sigma_sq_curr)))
-    # print(all.equal(t(intermediate), X))
-    # 
-    # print(t(intermediate)[0:10, ])
-    # print(X[0:10, ])
-    
-    # print(all(gprime == sigma_sq))
-    # 
-    # print(all(c((gprime ^ 2) * weights / sigma_sq) == gprime))
-    # 
-    # print((gprime ^ 2) * weights / sigma_sq - gprime)
-    
     # Calculate covariance matrix
     I_beta <- calc_I_beta(X, gprime_curr, sigma_sq_curr, weights)
-    # Gamma_beta <- calc_Gamma_beta(X, gprime_curr, sigma_sq_curr, weights)
-    # Gamma_beta_inv <- chol2inv(chol(Gamma_beta)) #solve(Gamma_beta, tol = -1)
+    Gamma_beta <- calc_Gamma_beta(X, gprime_curr, sigma_sq_curr, weights)
+    Gamma_beta_inv <- chol2inv(chol(Gamma_beta)) #solve(Gamma_beta, tol = -1)
+    Theta <- I_beta %*% Gamma_beta_inv %*% I_beta
+    Theta_inv <- chol2inv(chol(Theta))
 
-    # print(I_beta)
-    # print(Gamma_beta)
-    
-    I_beta_inv <- chol2inv(chol(I_beta))
-
-    # Theta <- I_beta %*% Gamma_beta_inv %*% I_beta
-    # Theta_inv <- chol2inv(chol(Theta))
-    
-    Theta_inv <- I_beta_inv
-    
-    # print(all.equal(Theta, I_beta))
-    # 
-    # print(Theta)
-    # print(I_beta)
-    
-    # print(Theta == I_beta)
-    
-    # Theta_inv <- chol2inv(chol(I_beta))
-    
     # Update beta
-    beta <- beta_curr + Theta_inv %*% 
-      t(D_curr) %*% diag(c(1 / sqrt(sigma_sq_curr))) %*% 
-      (y[, "status"] - mu_curr)
-    # print(beta)
+    ###########
+    # Approach 1
+    # beta_diff <- Theta_inv %*%
+    #   t(D_curr) %*% diag(c(1 / sqrt(sigma_sq_curr))) %*%
+    #   (y[, "status"] - mu_curr)
+    # beta <- beta_curr + step * beta_diff
     
-    # z_curr <- t(D_curr) %*% diag(c(1 / sqrt(sigma_sq_curr))) %*% beta_curr
-    # beta <- Theta_inv %*%
+    ############
+    # Approach 2
+    wts <- c(weights * gprime_curr ^ 2 / sigma_sq_curr)
+    W <- diag(wts)
+    W_inv <- diag(1 / wts)
+    
+    Var_est <- t(X) %*% W %*% X
+    Var_inv <- chol2inv(chol(Var_est))
 
-    diff <- abs(beta - beta_curr) #/ beta
+    z_curr <- eta_curr + (y[, "status"] - mu_curr) / wts
+    beta <- Var_inv %*% t(X) %*% W %*% z_curr
+    
+    ############
+    # Difference
+    diff <- abs(beta - beta_curr) / beta
     beta_curr <- beta
   }
   
@@ -361,11 +335,13 @@ fit_cens_fglm <- function(design_matrix,
     "beta" = beta_curr,
     "mu" = mu_curr,
     "sigma_sq" = sigma_sq_curr,
+    "cov" = Theta,
     "n_iter" = it
   )
   
   
 }
+
 ```
 
 ```{r}
@@ -385,17 +361,26 @@ rep(gprime_0, times = ncol(dat)) /
 
 
 ```{r}
-mod_results <- fit_cens_fglm(mod_data, surv_outcome)
+mod_results <- fit_cens_fglm(mod_data, surv_outcome, step = .1)
 ```
 
 
 ## Check output
 
 ```{r}
-mod_results$beta 
+print(paste0("# Iterations: ", mod_results$n_iter))
 
+mod_results$beta
 # betas_real - mod_results$beta 
 
 betas_real
+```
+
+```{r}
+library(geepack)
+gee_data <- bind_cols(surv_outcome, mod_data[2:ncol(mod_data)]) |> 
+  mutate(id = row_number())
+
+geeglm(status ~ x1 + x2 + x3, family = binomial, data = gee_data, id = id)
 ```
 
