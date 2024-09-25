@@ -367,14 +367,15 @@ of orthonormal basis for <span class="math inline">\(L^2(dw)\)</span></a></li>
 predictors</a></li>
 <li><a href="#simulate-time-to-event-outcome-for-each-subject-in-the-data" id="toc-simulate-time-to-event-outcome-for-each-subject-in-the-data">Simulate
 time-to-event outcome for each subject in the data</a></li>
-<li><a href="#estimate-hatgcdot." id="toc-estimate-hatgcdot.">Estimate
-<span class="math inline">\(\hat{G}(\cdot)\)</span>.</a></li>
 </ul></li>
-<li><a href="#estimate-coefficients-beta" id="toc-estimate-coefficients-beta">Estimate coefficients <span class="math inline">\(\beta\)</span></a>
-<ul>
-<li><a href="#conditional-variance-estimation" id="toc-conditional-variance-estimation">Conditional variance
-estimation</a></li>
 <li><a href="#fit-model" id="toc-fit-model">Fit model</a></li>
+<li><a href="#check-output" id="toc-check-output">Check output</a></li>
+<li><a href="#simulation" id="toc-simulation">Simulation</a>
+<ul>
+<li><a href="#simulate-binomial-outcomes-for-non-functional-data." id="toc-simulate-binomial-outcomes-for-non-functional-data.">Simulate
+binomial outcomes for non-functional data.</a></li>
+<li><a href="#simulate-functional-outcomes" id="toc-simulate-functional-outcomes">Simulate functional
+outcomes</a></li>
 </ul></li>
 </ul>
 </div>
@@ -388,6 +389,7 @@ library(tidyverse)</code></pre>
 <pre class="r"><code>library(ggplot2)
 library(simsurv)</code></pre>
 <pre class="r"><code>source(&quot;./methods.R&quot;)</code></pre>
+<pre class="r"><code>set.seed(123)</code></pre>
 <div id="setup-data-for-irls" class="section level2">
 <h2>Setup data for IRLS</h2>
 <p>Add additional row per subject at t0.</p>
@@ -414,16 +416,26 @@ head(data_at_t0)</code></pre>
   bind_rows(data_at_t0) %&gt;% 
   arrange(ID, Days) %&gt;% 
   mutate(days_scaled = Days / 25) %&gt;% 
+  group_by(ID) |&gt; 
+  mutate(
+    eggs_laid_by_subject = sum(nEggs)
+  ) |&gt; 
+  ungroup() |&gt; 
+  filter(eggs_laid_by_subject != 0) |&gt; 
   as.data.frame() 
 
 head(medfly25)</code></pre>
-<pre><code>##   ID Days nEggs nEggsRemain days_scaled
-## 1  1    0     0         717        0.00
-## 2  1    1     0         717        0.04
-## 3  1    2     0         717        0.08
-## 4  1    3     0         717        0.12
-## 5  1    4     0         717        0.16
-## 6  1    5     0         717        0.20</code></pre>
+<pre><code>##   ID Days nEggs nEggsRemain days_scaled eggs_laid_by_subject
+## 1  1    0     0         717        0.00                  883
+## 2  1    1     0         717        0.04                  883
+## 3  1    2     0         717        0.08                  883
+## 4  1    3     0         717        0.12                  883
+## 5  1    4     0         717        0.16                  883
+## 6  1    5     0         717        0.20                  883</code></pre>
+<pre class="r"><code>medfly25 |&gt; filter(ID == 157)</code></pre>
+<pre><code>## [1] ID                   Days                 nEggs               
+## [4] nEggsRemain          days_scaled          eggs_laid_by_subject
+## &lt;0 rows&gt; (or 0-length row.names)</code></pre>
 <pre class="r"><code>medfly25 |&gt; 
   filter(ID &lt;= 10) |&gt; 
   ggplot() + 
@@ -498,145 +510,146 @@ large datasets.</p>
 <pre class="r"><code>fpreds &lt;- process_functional_data(medfly25$ID,
                                   medfly25$days_scaled,
                                   medfly25$nEggs,
-                                  func_basis)</code></pre>
-<pre><code>## New names:
-## • `` -&gt; `...1`
-## • `` -&gt; `...2`
-## • `` -&gt; `...3`
-## • `` -&gt; `...4`
-## • `` -&gt; `...5`
-## • `` -&gt; `...6`</code></pre>
-<pre class="r"><code>fpreds</code></pre>
-<pre><code>## # A tibble: 789 × 6
-##       id const   sin1  cos1   sin2   cos2
-##    &lt;int&gt; &lt;dbl&gt;  &lt;dbl&gt; &lt;dbl&gt;  &lt;dbl&gt;  &lt;dbl&gt;
-##  1     1  34.6  4.95   2.07  1.83  -1.96 
-##  2     2  48.6  0.646  3.33  2.68  -0.432
-##  3     4  48.1 -4.31   4.83  1.87   1.19 
-##  4     5  29.4  0.660 -4.46  2.01  -9.23 
-##  5     6  44.3 -2.22   3.13 -4.38   3.96 
-##  6     7  42.4 -4.15   1.29 -5.28   1.04 
-##  7     8  32.5 -0.622  2.10 -4.39   3.64 
-##  8     9  17.6 -3.42  -2.56 -2.42   7.95 
-##  9    10  37.7 -0.922  5.46  0.339  6.75 
-## 10    11  28.5  0.114  3.59  2.87   3.35 
-## # ℹ 779 more rows</code></pre>
+                                  func_basis)
+
+fpreds</code></pre>
 <p>Final training data table. Note here we only have functional
 predictors, but we should join this table to baseline covariates.</p>
-<pre class="r"><code>X &lt;- bind_cols(intercept = rep(1, nrow(fpreds)),
+<pre class="r"><code>mod_data &lt;- bind_cols(intercept = rep(1, nrow(fpreds)),
                fpreds[2: ncol(fpreds)]) |&gt; 
                  as.data.frame()
+# dat &lt;- as.matrix(mod_data)
+head(mod_data)</code></pre>
+<div id="alternatively-simulate-non-functional-predictors" class="section level4">
+<h4>Alternatively, simulate non-functional predictors</h4>
+<pre class="r"><code>set.seed(123)
 
-head(X)</code></pre>
-<pre><code>##   intercept const       sin1      cos1      sin2       cos2
-## 1         1 34.56  4.9546042  2.071110  1.828868 -1.9554153
-## 2         1 48.62  0.6455340  3.325153  2.682576 -0.4323067
-## 3         1 48.10 -4.3070427  4.827861  1.865396  1.1870663
-## 4         1 29.38  0.6604435 -4.457256  2.008358 -9.2326948
-## 5         1 44.26 -2.2218842  3.130076 -4.382190  3.9561301
-## 6         1 42.40 -4.1480015  1.290471 -5.282264  1.0362908</code></pre>
+n &lt;- 500
+
+p1 &lt;- 0.75
+p2 &lt;- 0.1
+
+x1 &lt;- rbinom(n, 1, p1)
+x2 &lt;- rbinom(n, 1, p2)
+x3 &lt;- rnorm(n)
+
+mod_data &lt;- bind_cols(
+  intercept = rep(1, n),
+  x1 = x1,
+  x2 = x2,
+  x3 = x3
+) |&gt; 
+  as.data.frame()
+
+dat &lt;- as.matrix(mod_data)
+
+head(mod_data)</code></pre>
+<pre><code>##   intercept x1 x2          x3
+## 1         1  1  0 -0.60189285
+## 2         1  0  0 -0.99369859
+## 3         1  1  0  1.02678506
+## 4         1  0  0  0.75106130
+## 5         1  0  0 -1.50916654
+## 6         1  1  0 -0.09514745</code></pre>
+</div>
 </div>
 <div id="simulate-time-to-event-outcome-for-each-subject-in-the-data" class="section level3">
 <h3>Simulate time-to-event outcome for each subject in the data</h3>
 <p>The survival probability will depend on the functional
 predictors.</p>
+<p>Simulate outcomes from binomial distribution.</p>
+<pre class="r"><code>set.seed(123)
+betas_real &lt;- c(intercept = 0.5,
+                const = -0.5,
+                sin1 = .1,
+                cos1 = 0.2,
+                sin2 = -.4,
+                cos2 = .2)
+
+dat &lt;- as.matrix(mod_data)
+
+eta &lt;- dat %*% betas_real
+p &lt;- calc_mu(eta)
+surv_outcome &lt;- rbinom(nrow(dat), 1, p)
+surv_outcome &lt;- data.frame(status = surv_outcome)</code></pre>
+<p>Simulate binomial outcomes using non-functional data</p>
+<pre class="r"><code>set.seed(123)
+betas_real &lt;- c(intercept = 2,
+                x1 = -5,
+                x2 = 5,
+                x3 = 2)
+
+eta &lt;- dat %*% betas_real
+p &lt;- calc_mu(eta)
+surv_outcome &lt;- rbinom(nrow(dat), 1, p)
+surv_outcome &lt;- data.frame(status = surv_outcome)
+
+surv_outcome %&gt;% summary</code></pre>
+<pre><code>##      status    
+##  Min.   :0.00  
+##  1st Qu.:0.00  
+##  Median :0.00  
+##  Mean   :0.26  
+##  3rd Qu.:1.00  
+##  Max.   :1.00</code></pre>
 <p>Simulate outcomes from Weibull distribution with shape parameter
 <span class="math inline">\(\gamma\)</span> and scale parameter <span class="math inline">\(\lambda\)</span>.</p>
-<pre class="r"><code>surv_outcome &lt;- simsurv(lambdas = 0.1, gammas = 1.5, 
-        betas = c(intercept = 0,
-                  const = -0.5,
-                  sin1 = .1,
-                  cos1 = 0.2,
-                  sin2 = -.4,
-                  cos2 = .2), 
-        x = X, 
+<pre class="r"><code>set.seed(123)
+
+# betas_real &lt;- c(intercept = 0.5,
+#                 const = -0.5,
+#                 sin1 = .1,
+#                 cos1 = 0.2,
+#                 sin2 = -.4,
+#                 cos2 = .2)
+
+betas_real &lt;- c(intercept = 0.2,
+                x1 = -0.5,
+                x2 = 0.5,
+                x3 = 0.2)
+
+
+surv_outcome &lt;- simsurv(lambdas = 0.1, gammas = 1.5, 
+        betas = betas_real, 
+        x = mod_data, 
         maxt = 5)
 
-head(surv_outcome)</code></pre>
-<pre><code>##   id eventtime status
-## 1  1         5      0
-## 2  2         5      0
-## 3  3         5      0
-## 4  4         5      0
-## 5  5         5      0
-## 6  6         5      0</code></pre>
-<pre class="r"><code>surv_outcome %&gt;% summary</code></pre>
-<pre><code>##        id        eventtime          status       
-##  Min.   :  1   Min.   :0.1819   Min.   :0.00000  
-##  1st Qu.:198   1st Qu.:5.0000   1st Qu.:0.00000  
-##  Median :395   Median :5.0000   Median :0.00000  
-##  Mean   :395   Mean   :4.8089   Mean   :0.08872  
-##  3rd Qu.:592   3rd Qu.:5.0000   3rd Qu.:0.00000  
-##  Max.   :789   Max.   :5.0000   Max.   :1.00000</code></pre>
-</div>
-<div id="estimate-hatgcdot." class="section level3">
-<h3>Estimate <span class="math inline">\(\hat{G}(\cdot)\)</span>.</h3>
-<pre class="r"><code>km_est &lt;- prodlim(Hist(eventtime, status) ~ 1, data = surv_outcome)
+head(surv_outcome)
 
-
-weights &lt;- calc_ipc_weights(km_est,
-                            surv_outcome$status,
-                            surv_outcome$eventtime)
-
-weights[1:40]</code></pre>
-<pre><code>##  [1] 1.097357 1.097357 1.097357 1.097357 1.097357 1.097357 1.097357 1.097357
-##  [9] 1.097357 1.097357 1.097357 1.097357 1.097357 1.097357 1.097357 1.097357
-## [17] 1.097357 1.097357 1.097357 1.097357 1.097357 1.097357 0.000000 1.097357
-## [25] 1.097357 1.097357 1.097357 1.097357 1.097357 1.097357 0.000000 1.097357
-## [33] 1.097357 1.097357 1.097357 1.097357 1.097357 1.097357 1.097357 1.097357</code></pre>
+surv_outcome %&gt;% summary</code></pre>
 </div>
 </div>
-<div id="estimate-coefficients-beta" class="section level2">
-<h2>Estimate coefficients <span class="math inline">\(\beta\)</span></h2>
-<pre class="r"><code>y &lt;- surv_outcome$status</code></pre>
-<pre class="r"><code># beta &lt;- solve(t(X) %*% X) %*% t(X) %*% y
-beta &lt;- rep(1, p + 1)</code></pre>
-<pre class="r"><code>mu &lt;- calc_eta(beta, as.matrix(X)) |&gt;  
-  calc_mu()
-
-gprime &lt;- calc_gprime(mu)</code></pre>
-<div id="conditional-variance-estimation" class="section level3">
-<h3>Conditional variance estimation</h3>
-<p>**** Rely on result for <span class="math inline">\(Var(y)\)</span>
-if <span class="math inline">\(y\)</span> is Bernoulli (known). Kernel
-smoothing not required since <span class="math inline">\(g(\cvert)\)</span> is known.</p>
-<p>Do we require <span class="math inline">\(\lVert \beta \rVert =
-1\)</span> for identifiability? (Müller).</p>
-<p>Appears no bandwidth selection procedure in Müller fGLM paper, but
-method suggested in Chiou &amp; Müller (1999).</p>
-<pre class="r"><code>library(locpol)
-
-sigma_sq &lt;- estimate_sigma_sq(mu,
-                  surv_outcome,
-                  &quot;bernoulli&quot;) </code></pre>
-<pre class="r"><code># sigma_sq &lt;- rep(1, nrow(X))
-V &lt;- diag(sigma_sq)</code></pre>
-<pre class="r"><code>D &lt;- calc_D(X, gprime, sigma_sq, weights)</code></pre>
-</div>
-<div id="fit-model" class="section level3">
-<h3>Fit model</h3>
+<div id="fit-model" class="section level2">
+<h2>Fit model</h2>
 <p>Todo: Finish and put into <code>methods.R</code>.</p>
 <pre class="r"><code>fit_cens_fglm &lt;- function(design_matrix, 
                           outcome_matrix,
                           max_iter = 10000,
-                          tol = 0.0001) {
+                          tol = 1e-8,
+                          step = 0.1,
+                          weights = TRUE) {
   
   X &lt;- as.matrix(design_matrix)
   y &lt;- as.matrix(outcome_matrix) # needs &quot;status&quot; and &quot;eventtime&quot; cols
   
   # Estimate KM 
-  km_est &lt;- prodlim(Hist(eventtime, status) ~ 1, data = y)
-  weights &lt;- calc_ipc_weights(km_est,
-                            y$status,
-                            y$eventtime)
+  if (weights) {
+    km_est &lt;- prodlim(Hist(eventtime, status) ~ 1, data = as.data.frame(y))
+    weights &lt;- calc_ipc_weights(km_est,
+                                y[, &quot;status&quot;],
+                                y[, &quot;eventtime&quot;])
+  } else {
+    weights &lt;- rep(1, nrow(y))
+  }
+  
+  
   
   n &lt;- nrow(X)
   L &lt;- ncol(X)
   
   # initialize values at starting iteration
-  beta_0 &lt;- rep(1, L)
+  beta_0 &lt;- solve(t(X) %*% X) %*% t(X) %*% y[, &quot;status&quot;]
   sigma_sq_0 &lt;- rep(1, n)
-  V_0 &lt;- diag(sigma_sq_0)
   mu_0 &lt;- calc_eta(beta_0, X) |&gt;  
     calc_mu()
   gprime_0 &lt;- calc_gprime(mu_0)
@@ -645,51 +658,844 @@ V &lt;- diag(sigma_sq)</code></pre>
   # Values to update during each iteration
   beta_curr &lt;- beta_0
   sigma_sq_curr &lt;- sigma_sq_0
-  V_curr &lt;- V_0
   mu_curr &lt;- mu_0
   gprime_curr &lt;- gprime_0
   D_curr &lt;- D_0
   
+  # todo preallocate Theta, I, Gamma
+  
   diff &lt;- rep(1, L)
-  while (all(diff &gt; tol) &amp;&amp; it &lt;= max_iter) {
-    print(it)
-    print(beta_curr)
-    
-    # Update sigma_sq using kernel smoothing
-    sigma_sq_curr &lt;- estimate_sigma_sq(mu,
-                  surv_outcome,
-                  &quot;beroulli&quot;) 
+  it &lt;- 0
+  while (any(diff &gt; tol) &amp;&amp; it &lt;= max_iter) {
+    it &lt;- it + 1
+    # print(it)
+    # print(beta_curr)
     
     # Update mean and linear predictor
-    mu_curr &lt;- calc_eta(beta_curr, as.matrix(X)) |&gt;  
+    eta_curr &lt;- calc_eta(beta_curr, X)
+
+    mu_curr &lt;- calc_eta(beta_curr, X) |&gt;  
       calc_mu()
+    
     gprime_curr &lt;- calc_gprime(mu_curr)
     
+    # Update sigma_sq (possibly using kernel smoothing)
+    sigma_sq_curr &lt;- estimate_sigma_sq(mu_curr,
+                                       y,
+                                       &quot;bernoulli&quot;) 
+    
+    V_curr &lt;- diag(c(sigma_sq_curr))
+    
     # Update V, D
-    V_curr &lt;- diag(sigma_sq_curr)
     D_curr &lt;- calc_D(X, gprime_curr, sigma_sq_curr, weights)
     
+    # Calculate covariance matrix Theta
+    I_beta &lt;- calc_I_beta(X, gprime_curr, sigma_sq_curr, weights)
+    I_beta_inv &lt;- chol2inv(chol(I_beta))
+    Gamma_beta &lt;- calc_Gamma_beta(X, gprime_curr, sigma_sq_curr, weights)
+    Gamma_beta_inv &lt;- chol2inv(chol(Gamma_beta))
+    
+    Theta &lt;- I_beta %*% Gamma_beta_inv %*% I_beta
+    Theta_inv &lt;- chol2inv(chol(Theta))
+    
+    # print(Theta_inv)
+    
+    ###########
+    wts &lt;- c(weights * gprime_curr ^ 2 / sigma_sq_curr)
+    W &lt;- diag(wts)
+    # W_inv &lt;- diag(1 / wts)
+    
+    wts_inv &lt;- 1 / wts
+    wts_inv[is.infinite(wts_inv)] &lt;- 0
+    
+    # print(wts_inv)
+
+    Var_est &lt;- t(X) %*% W %*% X
+    Var_inv &lt;- chol2inv(chol(Var_est))
+    
+    # print(Var_inv)
+
     # Update beta
-    # involves matrix inverse times vector
-    M &lt;- t(D_curr) %*% (V ^ (-1/2)) %*% D_curr
-    beta &lt;- beta_old %*% solve(M) %*% 
-      t(D) %*% (V ^ (-1/2)) %*% (y$status - mu_curr)
-  
-  
-    it &lt;- it + 1
-    diff &lt;- abs(beta - beta_curr)
+    ###########
+    # Approach 1
+    # beta_diff &lt;- Theta %*% #(Theta_inv / n) %*%
+    # beta_diff &lt;- (Theta_inv / n) %*%
+    beta_diff &lt;- Var_inv %*%
+      t(D_curr) %*% diag(c(1 / sqrt(sigma_sq_curr))) %*%
+      (y[, &quot;status&quot;] - mu_curr)
+    beta &lt;- beta_curr + step * beta_diff
+    
+    ############
+    # Approach 2
+    # z_curr &lt;- eta_curr + step * (y[, &quot;status&quot;] - mu_curr) * wts_inv
+    # beta &lt;- Var_inv %*% t(X) %*% W %*% z_curr
+    
+    ############
+    # Difference
+    diff &lt;- abs(beta - beta_curr) / beta
+    # print(diff)
+    beta_curr &lt;- beta
+    # print(beta_curr)
   }
   
   results &lt;- list(
     &quot;beta&quot; = beta_curr,
     &quot;mu&quot; = mu_curr,
     &quot;sigma_sq&quot; = sigma_sq_curr,
+    &quot;Theta&quot; = Theta,
+    &quot;Var_est&quot; = Var_est,
+    &quot;Var_inv&quot; = Var_inv,
+    &quot;I_beta&quot; = I_beta,
+    &quot;I_beta_inv&quot; = I_beta_inv,
     &quot;n_iter&quot; = it
   )
   
   
 }</code></pre>
-<pre class="r"><code>fit_cens_fglm(X, surv_outcome)</code></pre>
+<pre class="r"><code>mod_results &lt;- fit_cens_fglm(mod_data, surv_outcome, 
+                             step = .1, 
+                             weights = FALSE)</code></pre>
+</div>
+<div id="check-output" class="section level2">
+<h2>Check output</h2>
+<pre class="r"><code>print(paste0(&quot;# Iterations: &quot;, mod_results$n_iter))</code></pre>
+<pre><code>## [1] &quot;# Iterations: 173&quot;</code></pre>
+<pre class="r"><code>mod_results$beta</code></pre>
+<pre><code>##                 [,1]
+## intercept  0.6228144
+## x1        -4.2476197
+## x2         5.5793531
+## x3         1.8322280</code></pre>
+<pre class="r"><code>betas_real</code></pre>
+<pre><code>## intercept        x1        x2        x3 
+##         2        -5         5         2</code></pre>
+<p>In the simplified case with no censoring and binomial outcomes:</p>
+<pre><code>- The calculation of$(X&#39;WX)^{-1}$ (used in updates of $\beta$) matches $I_{\beta}^{-1}/ n$ and $\Theta^{-1} / n$.
+- Unclear why factor of 1/n is present in $\Theta^{-1} / n$.</code></pre>
+<p>In the case of interest with time-to-event outcomes. With predictors
+NOT derived from functional data:</p>
+<pre><code>- The calculation of$(X&#39;WX)^{-1}$ matches $I_{\beta} / n$. But $I_{\beta} / n$ is not the covariance matrix with censoring.
+- </code></pre>
+<pre class="r"><code>print(&quot;Theta&quot;)</code></pre>
+<pre><code>## [1] &quot;Theta&quot;</code></pre>
+<pre class="r"><code># I_beta %*% Gamma_beta_inv %*% I_beta
+mod_results$Theta #* nrow(mod_data) ^ 3</code></pre>
+<pre><code>##        intercept          x1           x2           x3
+## [1,] 0.077427240 0.044876552  0.007023572  0.031875309
+## [2,] 0.044876552 0.044876552  0.006801821  0.038305258
+## [3,] 0.007023572 0.006801821  0.007023572 -0.003856118
+## [4,] 0.031875309 0.038305258 -0.003856118  0.093140729</code></pre>
+<pre class="r"><code>print(&quot;Theta_inv / n&quot;)</code></pre>
+<pre><code>## [1] &quot;Theta_inv / n&quot;</code></pre>
+<pre class="r"><code>chol2inv(chol(mod_results$Theta)) / nrow(mod_data)</code></pre>
+<pre><code>##              [,1]        [,2]        [,3]         [,4]
+## [1,]  0.063050477 -0.07206615  0.01142549  0.008533507
+## [2,] -0.072066151  0.18834076 -0.14255400 -0.058696295
+## [3,]  0.011425490 -0.14255400  0.45169117  0.073417412
+## [4,]  0.008533507 -0.05869629  0.07341741  0.045731602</code></pre>
+<pre class="r"><code>print(&quot;X&#39;WX&quot;)</code></pre>
+<pre><code>## [1] &quot;X&#39;WX&quot;</code></pre>
+<pre class="r"><code># X&#39;WX
+mod_results$Var_est</code></pre>
+<pre><code>##           intercept        x1        x2        x3
+## intercept 38.713620 22.438276  3.511786 15.937655
+## x1        22.438276 22.438276  3.400911 19.152629
+## x2         3.511786  3.400911  3.511786 -1.928059
+## x3        15.937655 19.152629 -1.928059 46.570364</code></pre>
+<pre class="r"><code>print(&quot;X&#39;WX / n&quot;)</code></pre>
+<pre><code>## [1] &quot;X&#39;WX / n&quot;</code></pre>
+<pre class="r"><code># X&#39;WX / n
+mod_results$Var_est / nrow(mod_data)</code></pre>
+<pre><code>##             intercept          x1           x2           x3
+## intercept 0.077427240 0.044876552  0.007023572  0.031875309
+## x1        0.044876552 0.044876552  0.006801821  0.038305258
+## x2        0.007023572 0.006801821  0.007023572 -0.003856118
+## x3        0.031875309 0.038305258 -0.003856118  0.093140729</code></pre>
+<pre class="r"><code>print(&quot;I_beta&quot;)</code></pre>
+<pre><code>## [1] &quot;I_beta&quot;</code></pre>
+<pre class="r"><code># I_beta
+mod_results$I_beta</code></pre>
+<pre><code>##        intercept          x1           x2           x3
+## [1,] 0.077427240 0.044876552  0.007023572  0.031875309
+## [2,] 0.044876552 0.044876552  0.006801821  0.038305258
+## [3,] 0.007023572 0.006801821  0.007023572 -0.003856118
+## [4,] 0.031875309 0.038305258 -0.003856118  0.093140729</code></pre>
+<pre class="r"><code>print(&quot;(X&#39;WX)^{-1}&quot;)</code></pre>
+<pre><code>## [1] &quot;(X&#39;WX)^{-1}&quot;</code></pre>
+<pre class="r"><code># (X&#39;WX)^{-1} - current correct results uses this
+mod_results$Var_inv</code></pre>
+<pre><code>##              [,1]        [,2]        [,3]         [,4]
+## [1,]  0.063050477 -0.07206615  0.01142549  0.008533507
+## [2,] -0.072066151  0.18834076 -0.14255400 -0.058696295
+## [3,]  0.011425490 -0.14255400  0.45169117  0.073417412
+## [4,]  0.008533507 -0.05869629  0.07341741  0.045731602</code></pre>
+<pre class="r"><code>print(&quot;I_beta^{-1} / n&quot;)</code></pre>
+<pre><code>## [1] &quot;I_beta^{-1} / n&quot;</code></pre>
+<pre class="r"><code>mod_results$I_beta_inv / nrow(mod_data)</code></pre>
+<pre><code>##              [,1]        [,2]        [,3]         [,4]
+## [1,]  0.063050477 -0.07206615  0.01142549  0.008533507
+## [2,] -0.072066151  0.18834076 -0.14255400 -0.058696295
+## [3,]  0.011425490 -0.14255400  0.45169117  0.073417412
+## [4,]  0.008533507 -0.05869629  0.07341741  0.045731602</code></pre>
+<p>Binomial</p>
+<pre class="r"><code>library(geepack)
+
+gee_data &lt;- bind_cols(surv_outcome, mod_data[2:ncol(mod_data)]) |&gt; 
+  mutate(id = row_number()) |&gt; 
+  print()</code></pre>
+<pre><code>##     status x1 x2           x3  id
+## 1        0  1  0 -0.601892846   1
+## 2        0  0  0 -0.993698591   2
+## 3        0  1  0  1.026785056   3
+## 4        1  0  0  0.751061303   4
+## 5        1  0  0 -1.509166537   5
+## 6        0  1  0 -0.095147451   6
+## 7        0  1  0 -0.895947823   7
+## 8        0  0  0 -2.070751071   8
+## 9        1  1  1  0.150120131   9
+## 10       0  1  0 -0.079211709  10
+## 11       0  0  0 -0.097369268  11
+## 12       0  1  0  0.216152542  12
+## 13       0  1  0  0.882465164  13
+## 14       0  1  0  0.205597504  14
+## 15       0  1  0 -0.616435843  15
+## 16       0  0  0 -0.734799252  16
+## 17       0  1  0 -0.131802793  17
+## 18       0  1  0  0.310016987  18
+## 19       0  1  0 -1.039680353  19
+## 20       0  0  0 -0.184308869  20
+## 21       1  0  0  0.967267260  21
+## 22       0  1  0 -0.108280091  22
+## 23       0  1  0 -0.698420668  23
+## 24       0  0  0 -0.275945168  24
+## 25       0  1  0  1.114648545  25
+## 26       0  1  0  0.550043961  26
+## 27       1  1  1  1.236675800  27
+## 28       0  1  0  0.139097857  28
+## 29       1  1  1  0.410275096  29
+## 30       0  1  0 -0.558456912  30
+## 31       1  0  1  0.605370669  31
+## 32       0  0  0 -0.506333542  32
+## 33       0  1  0 -1.420565505  33
+## 34       1  0  0  0.127992966  34
+## 35       1  1  0  1.945851218  35
+## 36       0  1  0  0.800914340  36
+## 37       1  0  0  1.165253390  37
+## 38       0  1  0  0.358855723  38
+## 39       0  1  0 -0.608557178  39
+## 40       0  1  0 -0.202240855  40
+## 41       0  1  0 -0.273248107  41
+## 42       0  1  0 -0.468699780  42
+## 43       0  1  0  0.704167284  43
+## 44       0  1  0 -1.197363502  44
+## 45       0  1  0  0.866366132  45
+## 46       1  1  1  0.864152486  46
+## 47       0  1  0 -1.198622359  47
+## 48       0  1  0  0.639491998  48
+## 49       1  1  0  2.430226652  49
+## 50       0  0  0 -0.557215482  50
+## 51       0  1  0  0.844904241  51
+## 52       0  1  0 -0.782201846  52
+## 53       1  0  0  1.110711418  53
+## 54       0  1  0  0.249824720  54
+## 55       1  1  0  1.651915392  55
+## 56       0  1  0 -1.458970729  56
+## 57       0  1  0 -0.051297886  57
+## 58       0  0  0 -0.526925176  58
+## 59       0  0  0 -0.197264869  59
+## 60       0  1  0 -0.629578743  60
+## 61       0  1  0 -0.833843581  61
+## 62       1  1  1  0.578722375  62
+## 63       0  1  0 -1.087580714  63
+## 64       0  1  0  1.484030932  64
+## 65       1  0  0 -1.186206585  65
+## 66       0  1  0  0.101079151  66
+## 67       1  0  0  0.532989287  67
+## 68       1  0  0  0.586735339  68
+## 69       1  0  0 -0.301746664  69
+## 70       0  1  0  0.079501995  70
+## 71       1  0  0  0.961264152  71
+## 72       0  1  1 -1.456465917  72
+## 73       0  1  0 -0.781739712  73
+## 74       0  1  0  0.320402314  74
+## 75       1  1  1 -0.444781978  75
+## 76       0  1  0  1.370003994  76
+## 77       0  1  0  0.673253863  77
+## 78       0  1  0  0.072166752  78
+## 79       0  1  0 -1.507757318  79
+## 80       0  1  0  0.026100225  80
+## 81       0  1  0 -0.316415868  81
+## 82       0  1  0 -0.102346514  82
+## 83       0  1  0 -1.181559227  83
+## 84       1  0  0  0.498658044  84
+## 85       0  1  0 -1.038956440  85
+## 86       0  1  0 -0.226221981  86
+## 87       0  0  0  0.381425829  87
+## 88       0  0  0 -0.783515789  88
+## 89       1  0  1  0.582991406  89
+## 90       0  1  0 -1.316510402  90
+## 91       0  1  0 -2.809774679  91
+## 92       0  1  0  0.464967991  92
+## 93       1  1  1  0.840539827  93
+## 94       0  1  0 -0.285845424  94
+## 95       0  1  0  0.504126255  95
+## 96       0  1  0 -1.155916525  96
+## 97       1  0  0 -0.127148607  97
+## 98       0  1  0 -1.941518376  98
+## 99       0  1  0  1.181180891  99
+## 100      1  1  0  1.859910862 100
+## 101      0  1  0  1.074012260 101
+## 102      0  1  0 -0.027346966 102
+## 103      0  1  0 -0.033330342 103
+## 104      1  0  0 -1.516067623 104
+## 105      0  1  0  0.790385344 105
+## 106      0  0  0 -0.210734181 106
+## 107      0  0  0 -0.656742925 107
+## 108      0  1  0 -1.412025793 108
+## 109      0  1  0 -0.299762497 109
+## 110      0  1  0 -0.849061135 110
+## 111      0  0  0 -0.397030520 111
+## 112      0  1  0 -1.217599988 112
+## 113      1  1  0  1.687589483 113
+## 114      1  0  1 -0.016002527 114
+## 115      1  1  0  1.074945077 115
+## 116      0  1  0 -2.601699670 116
+## 117      0  1  0 -0.453197830 117
+## 118      0  0  0 -0.675482292 118
+## 119      0  1  1 -1.222926179 119
+## 120      1  1  0  1.546609154 120
+## 121      0  1  1 -1.415281920 121
+## 122      0  1  0  0.318390260 122
+## 123      0  1  0  0.846436286 123
+## 124      0  1  0  0.178190188 124
+## 125      0  1  0 -0.875255477 125
+## 126      0  0  0  0.941165807 126
+## 127      0  1  0  0.170588082 127
+## 128      0  1  0 -1.063497906 128
+## 129      0  1  0 -1.388049048 129
+## 130      1  1  0  2.086717434 130
+## 131      0  1  0 -0.678503145 131
+## 132      1  0  0 -1.855571654 132
+## 133      0  1  0  0.533259363 133
+## 134      0  1  0  0.310230256 134
+## 135      0  1  0 -1.353834336 135
+## 136      0  1  0 -1.942956414 136
+## 137      1  0  1 -0.116302517 137
+## 138      1  0  0  1.139396292 138
+## 139      0  0  0  0.636124035 139
+## 140      0  1  0 -0.492937424 140
+## 141      0  1  0 -0.834188232 141
+## 142      0  1  0  0.271066757 142
+## 143      0  1  0  0.157353347 143
+## 144      0  1  0  0.629711747 144
+## 145      0  0  0 -0.395797950 145
+## 146      0  1  0  0.899354053 146
+## 147      0  1  0 -0.830811527 147
+## 148      0  1  0 -0.330544700 148
+## 149      0  1  0  0.740814524 149
+## 150      0  1  0  0.989971609 150
+## 151      0  0  0 -1.938504701 151
+## 152      1  1  1  0.107190407 152
+## 153      0  1  0  0.608779012 153
+## 154      0  1  0 -1.450824313 154
+## 155      0  1  0  0.480625600 155
+## 156      0  1  0 -0.828174270 156
+## 157      1  1  1  1.020253012 157
+## 158      0  1  0  0.538482032 158
+## 159      0  1  0  0.769052295 159
+## 160      0  1  0  0.120719329 160
+## 161      0  1  0  0.863648434 161
+## 162      0  1  0  1.380514528 162
+## 163      1  1  0  1.966248015 163
+## 164      0  1  0 -0.028395055 164
+## 165      0  1  0 -2.249051090 165
+## 166      0  1  0  0.031526005 166
+## 167      1  1  1  0.205561208 167
+## 168      0  1  0 -0.155345347 168
+## 169      0  1  0  0.568288621 169
+## 170      0  1  0  1.010677965 170
+## 171      0  1  0 -0.517982430 171
+## 172      0  1  0 -0.294095327 172
+## 173      1  0  0  0.397842209 173
+## 174      0  1  0 -0.550223741 174
+## 175      0  1  0  0.091267383 175
+## 176      0  1  0 -1.961707599 176
+## 177      0  1  0 -1.119899721 177
+## 178      0  1  0 -1.327755476 178
+## 179      0  0  0 -0.853623697 179
+## 180      0  1  0 -0.693304528 180
+## 181      1  0  0  0.382305143 181
+## 182      0  1  0  0.982113003 182
+## 183      0  1  0 -0.727383529 183
+## 184      0  1  0 -0.996838982 184
+## 185      1  1  1 -1.041688859 185
+## 186      0  1  0 -0.414588726 186
+## 187      0  1  0 -0.239029068 187
+## 188      0  1  0  0.483617534 188
+## 189      0  0  0 -0.321324842 189
+## 190      1  0  0 -2.078489269 190
+## 191      0  1  0 -0.091434276 191
+## 192      0  1  0  1.187186811 192
+## 193      1  0  0  1.191601269 193
+## 194      0  1  0 -0.788963218 194
+## 195      1  0  0 -1.547776544 195
+## 196      1  1  0  2.458060492 196
+## 197      0  1  0 -0.162421942 197
+## 198      0  1  0 -0.097451250 198
+## 199      0  1  0  0.420574189 199
+## 200      0  1  0 -1.614039457 200
+## 201      0  1  0 -0.728219111 201
+## 202      1  0  0 -1.540442405 202
+## 203      0  1  0 -0.693094614 203
+## 204      0  1  0  0.118849433 204
+## 205      0  1  0 -1.364709458 205
+## 206      1  0  0  0.589982679 206
+## 207      0  1  0  0.289344029 207
+## 208      0  1  0 -0.904215026 208
+## 209      0  1  0  0.226324942 209
+## 210      0  1  0  0.748081162 210
+## 211      0  1  0  1.061095253 211
+## 212      0  1  0 -0.212848279 212
+## 213      0  1  0 -0.093636794 213
+## 214      0  1  0 -0.086714135 214
+## 215      0  1  0  1.441461756 215
+## 216      1  1  0  1.125071892 216
+## 217      0  1  0  0.834401568 217
+## 218      0  1  0 -0.287340800 218
+## 219      1  0  1  0.373241434 219
+## 220      1  0  0  0.403290331 220
+## 221      0  1  0 -1.041673294 221
+## 222      1  0  0 -1.728304515 222
+## 223      0  1  0  0.641830028 223
+## 224      0  1  0 -1.529310531 224
+## 225      0  1  0  0.001683688 225
+## 226      0  1  0  0.250247821 226
+## 227      0  1  0  0.563867390 227
+## 228      0  1  0  0.189426238 228
+## 229      0  1  0 -0.732853806 229
+## 230      1  0  0  0.986365860 230
+## 231      0  1  0  1.738633767 231
+## 232      0  1  0  0.881178809 232
+## 233      0  1  0 -1.943650901 233
+## 234      1  1  1  1.399576185 234
+## 235      0  1  0 -0.056055946 235
+## 236      0  1  0  0.524914279 236
+## 237      0  1  0  0.622033236 237
+## 238      1  0  1 -0.096686073 238
+## 239      0  1  0 -0.075263198 239
+## 240      1  0  0  1.019157069 240
+## 241      1  1  1  0.711601922 241
+## 242      0  1  0  0.990262246 242
+## 243      1  1  0  2.382926695 243
+## 244      0  1  0  0.664415864 244
+## 245      0  1  0  0.207381157 245
+## 246      0  1  0 -2.210633111 246
+## 247      1  1  0  2.691714003 247
+## 248      0  0  0 -0.482676822 248
+## 249      1  0  0  2.374734715 249
+## 250      1  1  1  0.374643568 250
+## 251      1  1  0  1.538430199 251
+## 252      0  1  0 -0.109710321 252
+## 253      0  1  0  0.511470755 253
+## 254      0  1  0  0.213957980 254
+## 255      0  1  0 -0.186120699 255
+## 256      1  0  0 -0.120393825 256
+## 257      0  1  0  1.012834336 257
+## 258      0  1  0 -0.201458147 258
+## 259      0  1  0 -2.037682494 259
+## 260      0  0  0 -0.195889249 260
+## 261      1  0  0  0.539790606 261
+## 262      1  0  0  0.616455716 262
+## 263      0  1  0  0.616567817 263
+## 264      1  0  0 -1.692101521 264
+## 265      0  1  0  0.368742058 265
+## 266      0  1  0  0.967859210 266
+## 267      0  1  0  1.276578681 267
+## 268      0  1  0 -0.224961271 268
+## 269      0  1  0 -0.321892586 269
+## 270      0  1  0  1.487837832 270
+## 271      1  0  1 -1.667928046 271
+## 272      0  1  0 -0.436829977 272
+## 273      0  1  0  0.457462079 273
+## 274      0  1  0 -1.617773765 274
+## 275      1  0  0  0.279627862 275
+## 276      0  1  0  1.877864021 276
+## 277      0  0  0 -0.004060653 277
+## 278      0  1  0 -0.278454025 278
+## 279      0  1  0  0.474911714 279
+## 280      0  1  0 -0.279072171 280
+## 281      1  0  0  0.813400374 281
+## 282      0  1  0  0.904435464 282
+## 283      0  1  0  0.002691661 283
+## 284      0  1  0 -1.176692158 284
+## 285      0  1  0 -1.318220727 285
+## 286      0  1  0 -0.592997366 286
+## 287      0  1  0  0.797380501 287
+## 288      0  1  0 -1.958205175 288
+## 289      0  1  0 -1.886325159 289
+## 290      0  1  1 -0.653779825 290
+## 291      1  1  1  0.394394848 291
+## 292      0  1  0 -0.913566048 292
+## 293      0  1  0  0.886749037 293
+## 294      1  0  0  0.333369970 294
+## 295      1  0  0 -0.170639618 295
+## 296      1  0  0  0.818828137 296
+## 297      0  0  0  0.388365163 297
+## 298      0  1  0 -0.445935027 298
+## 299      0  1  0  0.231114934 299
+## 300      1  0  0  0.647513358 300
+## 301      1  0  0  0.356283345 301
+## 302      0  1  0 -0.658010208 302
+## 303      1  0  0  0.855202205 303
+## 304      1  1  0  1.152936226 304
+## 305      0  1  0  0.276274557 305
+## 306      1  1  1  0.144104662 306
+## 307      0  1  0 -0.075625081 307
+## 308      1  1  0  2.161415846 308
+## 309      0  1  0  0.276315532 309
+## 310      0  1  0 -0.158294029 310
+## 311      0  1  0 -2.507917802 311
+## 312      0  1  0 -1.565281765 312
+## 313      0  1  0 -0.077673201 313
+## 314      0  1  0  0.206294045 314
+## 315      0  1  0  0.276872459 315
+## 316      1  0  0  0.821506780 316
+## 317      0  0  0 -0.194152409 317
+## 318      0  1  0  1.214588794 318
+## 319      0  1  0 -0.921516043 319
+## 320      1  0  0 -1.208442720 320
+## 321      1  0  0 -1.228986178 321
+## 322      0  1  0  0.742297024 322
+## 323      0  1  0 -0.082919942 323
+## 324      1  1  1  0.789817922 324
+## 325      0  1  0 -0.267706422 325
+## 326      0  1  0 -0.591892102 326
+## 327      0  0  0 -0.368352575 327
+## 328      0  1  0 -1.852616824 328
+## 329      0  1  0 -1.169615260 329
+## 330      1  0  0 -1.442034646 330
+## 331      0  1  0  1.054322272 331
+## 332      0  1  0 -0.597330091 332
+## 333      0  1  0  0.789459853 333
+## 334      1  0  0  1.516490602 334
+## 335      0  1  0 -0.191774809 335
+## 336      0  1  0  0.283878906 336
+## 337      0  1  0 -1.751067519 337
+## 338      0  1  0 -0.818669778 338
+## 339      0  1  0  0.056214849 339
+## 340      0  0  0  0.299086903 340
+## 341      1  1  1 -0.759398117 341
+## 342      1  1  0  2.684858999 342
+## 343      0  1  0 -0.458390139 343
+## 344      0  1  0  0.064243557 344
+## 345      0  1  0  0.649791867 345
+## 346      0  1  0 -0.026018635 346
+## 347      0  0  0 -0.643567387 347
+## 348      0  1  0  1.045305664 348
+## 349      1  1  0  1.615545323 349
+## 350      0  1  0 -0.029693971 350
+## 351      0  1  0  0.562267345 351
+## 352      0  0  0 -0.097412499 352
+## 353      1  1  1  1.016455218 353
+## 354      0  1  0 -1.156167394 354
+## 355      1  1  0  2.320860224 355
+## 356      0  0  0 -0.603531248 356
+## 357      0  1  1 -1.458849414 357
+## 358      0  1  0 -0.350917827 358
+## 359      0  1  0  0.146708484 359
+## 360      1  0  0  1.623621208 360
+## 361      0  1  0  0.911209677 361
+## 362      0  1  0  0.142458432 362
+## 363      1  0  0 -1.389483524 363
+## 364      0  1  0 -0.866037745 364
+## 365      0  1  0 -0.163284932 365
+## 366      1  0  0  2.553026113 366
+## 367      0  1  0 -1.860227574 367
+## 368      0  1  0  1.131054652 368
+## 369      0  1  0 -0.527234257 369
+## 370      1  1  0  1.665990900 370
+## 371      0  1  0 -1.139200640 371
+## 372      0  1  0  0.143623235 372
+## 373      1  0  0 -1.099550942 373
+## 374      0  1  0  0.903516426 374
+## 375      1  1  0  1.483779489 375
+## 376      1  0  0  1.950721006 376
+## 377      1  0  0  0.797600658 377
+## 378      1  1  0  1.843266255 378
+## 379      0  1  0  1.246423909 379
+## 380      0  0  0 -0.131874912 380
+## 381      0  1  0  0.477037238 381
+## 382      1  0  1 -0.971994211 382
+## 383      0  1  0 -0.185202169 383
+## 384      1  0  0  1.220963708 384
+## 385      0  1  0  0.541284143 385
+## 386      1  0  1  0.457357332 386
+## 387      0  1  0 -1.038131040 387
+## 388      0  1  0 -0.604513230 388
+## 389      0  1  0 -0.764606014 389
+## 390      0  1  0  0.395295870 390
+## 391      0  0  0 -0.990507630 391
+## 392      0  1  0  0.562041390 392
+## 393      0  1  0 -1.116416412 393
+## 394      1  0  0  1.828530458 394
+## 395      0  1  0  0.460591349 395
+## 396      0  1  0 -0.701003612 396
+## 397      0  1  0  0.241045933 397
+## 398      0  1  0 -0.352453199 398
+## 399      0  1  0  0.371147960 399
+## 400      0  0  0  0.243532719 400
+## 401      1  0  1 -1.014114173 401
+## 402      0  1  0 -0.791313879 402
+## 403      1  0  0  0.299593685 403
+## 404      0  1  0  1.639051909 404
+## 405      0  1  0  1.084617009 405
+## 406      0  1  0 -0.624567474 406
+## 407      0  1  0  0.825922902 407
+## 408      1  1  1 -0.048568353 408
+## 409      0  1  0  0.301313652 409
+## 410      0  1  0  0.260361491 410
+## 411      1  1  0  2.575449764 411
+## 412      1  0  0 -1.185288811 412
+## 413      0  1  0  0.100919859 413
+## 414      0  1  0 -1.779977288 414
+## 415      0  1  0  0.589835923 415
+## 416      1  1  1  1.096608472 416
+## 417      1  0  0  1.445662241 417
+## 418      0  1  0 -1.925145252 418
+## 419      0  1  0  0.412769497 419
+## 420      1  1  0  1.593369951 420
+## 421      0  1  0 -0.414015863 421
+## 422      0  1  0 -0.212150532 422
+## 423      0  1  0 -0.036537222 423
+## 424      0  1  0  0.365018751 424
+## 425      1  0  0  0.665159876 425
+## 426      1  1  0  1.317820884 426
+## 427      0  1  0 -0.095487590 427
+## 428      0  1  0  0.196278045 428
+## 429      1  1  0  2.487997877 429
+## 430      1  0  0  0.431098928 430
+## 431      0  0  0  0.188753109 431
+## 432      0  1  0 -1.342243125 432
+## 433      0  1  0  0.002856048 433
+## 434      0  0  0 -0.221326153 434
+## 435      1  1  1 -0.011045830 435
+## 436      0  1  0 -0.575417641 436
+## 437      0  1  0 -0.686815652 437
+## 438      0  1  0 -0.720773632 438
+## 439      0  1  0 -0.214504515 439
+## 440      0  1  0  1.368132648 440
+## 441      1  1  1  1.049086627 441
+## 442      0  1  0 -0.359975118 442
+## 443      0  1  0 -1.685916455 443
+## 444      0  1  0 -0.844583429 444
+## 445      0  0  0 -0.457760533 445
+## 446      0  1  0  0.103638004 446
+## 447      0  0  0 -0.662607276 447
+## 448      1  1  0  2.006680691 448
+## 449      0  1  0 -0.272267534 449
+## 450      0  1  0 -1.213944470 450
+## 451      0  1  0 -0.141261757 451
+## 452      0  1  0 -1.005377582 452
+## 453      1  1  1  0.156155707 453
+## 454      0  1  0  0.233633614 454
+## 455      0  1  0  0.355587612 455
+## 456      1  0  1 -1.621858259 456
+## 457      1  0  0  0.220711291 457
+## 458      0  1  0  0.310450081 458
+## 459      0  1  0 -1.421108448 459
+## 460      0  1  0  0.955365640 460
+## 461      0  0  0  0.784170879 461
+## 462      1  1  0  2.299619361 462
+## 463      0  1  0  0.156702987 463
+## 464      0  1  0  0.046733528 464
+## 465      1  1  1  0.096585834 465
+## 466      0  1  0  0.069766231 466
+## 467      0  1  0 -1.848472775 467
+## 468      0  1  0 -1.671127059 468
+## 469      0  1  0 -0.077538967 469
+## 470      0  0  0 -0.581067381 470
+## 471      0  1  0  0.054736525 471
+## 472      0  0  0 -2.111208373 472
+## 473      0  1  0 -1.498698255 473
+## 474      1  0  0 -1.101483439 474
+## 475      0  1  0  0.986058221 475
+## 476      0  1  0 -1.098490007 476
+## 477      0  1  1 -0.799513954 477
+## 478      0  1  0  0.079873819 478
+## 479      0  1  0 -0.322746362 479
+## 480      0  1  0  0.146417179 480
+## 481      1  1  0  2.305061982 481
+## 482      1  0  0 -1.124603671 482
+## 483      1  1  1 -0.305469640 483
+## 484      0  1  0 -0.516759450 484
+## 485      1  0  1  1.512395427 485
+## 486      0  1  0 -0.769484923 486
+## 487      0  1  0 -0.082086904 487
+## 488      0  1  0  0.787133614 488
+## 489      0  1  0 -1.058590536 489
+## 490      1  0  0  1.655175816 490
+## 491      0  0  0  0.675762415 491
+## 492      0  1  0 -1.074206610 492
+## 493      0  1  0  0.454577809 493
+## 494      0  1  0 -0.213307143 494
+## 495      0  1  0  0.313228772 495
+## 496      0  0  0 -0.089975197 496
+## 497      0  1  0  1.070516037 497
+## 498      0  1  0 -1.351100386 498
+## 499      0  1  0 -0.522616697 499
+## 500      1  0  0 -0.249190678 500</code></pre>
+<pre class="r"><code>geeglm(status ~ x1 + x2 + x3, family = binomial, data = gee_data, 
+       id = id)</code></pre>
+<pre><code>## 
+## Call:
+## geeglm(formula = status ~ x1 + x2 + x3, family = binomial, data = gee_data, 
+##     id = id)
+## 
+## Coefficients:
+## (Intercept)          x1          x2          x3 
+##   0.6228144  -4.2476200   5.5793535   1.8322281 
+## 
+## Degrees of Freedom: 500 Total (i.e. Null);  496 Residual
+## 
+## Scale Link:                   identity
+## Estimated Scale Parameters:  [1] 0.6116606
+## 
+## Correlation:  Structure = independence  
+## Number of clusters:   500   Maximum cluster size: 1</code></pre>
+<p>Functional. Does not run.</p>
+<pre class="r"><code>library(geepack)
+
+km_est &lt;- prodlim(Hist(eventtime, status) ~ 1, data = as.data.frame(surv_outcome))
+ipc_weights &lt;- calc_ipc_weights(km_est,
+                            surv_outcome[, &quot;status&quot;],
+                            surv_outcome[, &quot;eventtime&quot;])
+
+gee_data &lt;- bind_cols(surv_outcome, mod_data[2:ncol(mod_data)]) |&gt; 
+  mutate(id = row_number()) |&gt; 
+  print()
+
+geeglm(status ~ const + sin1 + cos1 + sin2 + cos2, 
+       family = binomial, data = gee_data, 
+       weights = ipc_weights,
+       id = id)</code></pre>
+</div>
+<div id="simulation" class="section level2">
+<h2>Simulation</h2>
+<div id="simulate-binomial-outcomes-for-non-functional-data." class="section level3">
+<h3>Simulate binomial outcomes for non-functional data.</h3>
+<pre class="r"><code>simulate_binomial_dataset &lt;- function(n, betas_real) {
+  p1 &lt;- 0.75
+  p2 &lt;- 0.1
+  
+  x1 &lt;- rbinom(n, 1, p1)
+  x2 &lt;- rbinom(n, 1, p2)
+  x3 &lt;- rnorm(n)
+  
+  mod_data &lt;- bind_cols(
+    intercept = rep(1, n),
+    x1 = x1,
+    x2 = x2,
+    x3 = x3
+  ) |&gt; 
+    as.data.frame()
+  
+  
+  eta &lt;- as.matrix(mod_data) %*% betas_real
+  p &lt;- calc_mu(eta)
+  outcome &lt;- rbinom(n, 1, p)
+  
+  mod_data &lt;- bind_cols(
+    status = outcome,
+    mod_data
+  ) |&gt; 
+    mutate(id = row_number()) |&gt; 
+    as.data.frame()
+  
+}
+
+simulate_binomial_datasets &lt;- function(num, n, betas_real) {
+  lapply(1:num, function(x) simulate_binomial_dataset(n, betas_real))
+}</code></pre>
+<pre class="r"><code>set.seed(123)
+
+k &lt;- 200
+n &lt;- 500
+
+betas_real &lt;- c(intercept = 2,
+                x1 = -5,
+                x2 = 5,
+                x3 = 2)
+
+data &lt;- simulate_binomial_datasets(k, n, betas_real)</code></pre>
+<pre class="r"><code>ests &lt;- lapply(data,
+               function(x) {
+                 fit_cens_fglm(x |&gt; select(intercept, x1, x2, x3),
+                               x |&gt; select(status),
+                               step = .1,
+                               weights = FALSE)
+               }
+)</code></pre>
+<pre class="r"><code>betas &lt;- lapply(ests, function(x) x$beta)
+beta_frame &lt;- as.data.frame(do.call(cbind, betas)) |&gt; t()
+colnames(beta_frame) &lt;- names(betas_real)
+
+beta_frame |&gt; 
+  summary()</code></pre>
+<pre><code>##    intercept           x1               x2              x3       
+##  Min.   :1.322   Min.   :-6.748   Min.   :3.764   Min.   :1.443  
+##  1st Qu.:1.773   1st Qu.:-5.386   1st Qu.:4.682   1st Qu.:1.883  
+##  Median :1.995   Median :-4.989   Median :5.057   Median :2.029  
+##  Mean   :2.029   Mean   :-5.064   Mean   :5.120   Mean   :2.036  
+##  3rd Qu.:2.273   3rd Qu.:-4.693   3rd Qu.:5.497   3rd Qu.:2.186  
+##  Max.   :2.947   Max.   :-3.972   Max.   :7.843   Max.   :2.703</code></pre>
+<pre class="r"><code>betas_real</code></pre>
+<pre><code>## intercept        x1        x2        x3 
+##         2        -5         5         2</code></pre>
+</div>
+<div id="simulate-functional-outcomes" class="section level3">
+<h3>Simulate functional outcomes</h3>
+<pre class="r"><code>simulate_functional_outcomes &lt;- function(num, data, betas_real) {
+  lapply(1:num, function(i) {
+    simsurv(lambdas = 0.1, gammas = 1.5, 
+        betas = betas_real, 
+        x = mod_data, 
+        maxt = 5)
+  })
+}</code></pre>
+<pre class="r"><code>set.seed(123)
+
+k &lt;- 200
+n &lt;- 500
+
+# betas_real &lt;- c(intercept = 0.5,
+#                 const = -0.5,
+#                 sin1 = .1,
+#                 cos1 = 0.2,
+#                 sin2 = -.4,
+#                 cos2 = .2)
+
+betas_real &lt;- c(intercept = 0.2,
+                x1 = -0.5,
+                x2 = 0.5,
+                x3 = 0.2)
+
+data &lt;- simulate_functional_outcomes(k,mod_data, betas_real)
+
+data[[1]] |&gt; head()</code></pre>
+<pre class="r"><code>ests &lt;- lapply(data,
+               function(x) {
+                 fit_cens_fglm(mod_data, 
+                               x,
+                               step = .1)
+               }
+)</code></pre>
+<pre class="r"><code>betas &lt;- lapply(ests, function(x) x$beta)
+beta_frame &lt;- as.data.frame(do.call(cbind, betas)) |&gt; t()
+colnames(beta_frame) &lt;- names(betas_real)
+
+beta_frame |&gt; 
+  summary()
+betas_real</code></pre>
 </div>
 </div>
 

@@ -24,6 +24,7 @@ library(tidyverse)
 ```{r}
 library(ggplot2)
 library(simsurv)
+library(geepack)
 ```
 
 
@@ -141,7 +142,7 @@ head(mod_data)
 
 ```
 
-Alternatively, simulate non-functional predictors
+#### Alternatively, simulate non-functional predictors
 
 ```{r}
 set.seed(123)
@@ -187,6 +188,8 @@ betas_real <- c(intercept = 0.5,
                 sin2 = -.4,
                 cos2 = .2)
 
+dat <- as.matrix(mod_data)
+
 eta <- dat %*% betas_real
 p <- calc_mu(eta)
 surv_outcome <- rbinom(nrow(dat), 1, p)
@@ -196,7 +199,7 @@ surv_outcome <- data.frame(status = surv_outcome)
 
 Simulate binomial outcomes using non-functional data
 
-```{r}
+```{r, eval = F}
 set.seed(123)
 betas_real <- c(intercept = 2,
                 x1 = -5,
@@ -212,26 +215,98 @@ surv_outcome %>% summary
 ```
 
 
-
 Simulate outcomes from Weibull distribution with shape parameter $\gamma$ and scale parameter $\lambda$.
 
-```{r, eval = F}
+```{r}
 set.seed(123)
 
+betas_real <- c(intercept = 0.5,
+                const = -0.5,
+                sin1 = .1,
+                cos1 = 0.2,
+                sin2 = -.4,
+                cos2 = .2)
+
+# betas_real <- c(intercept = 0.2,
+#                 x1 = -0.5,
+#                 x2 = 0.5,
+#                 x3 = 0.2)
+
+
+surv_outcome <- sim_surv_outcomes(betas_real, mod_data, 
+                                  shape = 0.2, 
+                                  scale = 0.5, 
+                                  cens_exp_rate = 0.1,
+                                  time_cutoff = 5, 
+                                  cens_method = "random")
+
+surv_outcome <- surv_outcome |> 
+  mutate(min_time = pmin(eventtime, 5))
+
+surv_outcome
+
+summary(surv_outcome)
+
+```
+
+```{r}
+
+km_est <- prodlim(Hist(eventtime, cens_status) ~ 1, 
+                  data = as.data.frame(surv_outcome))
+
+plot(km_est)
+summary(km_est)
+
+surv_outcome
+surv_outcome$eventtime
+(surv_outcome$status)
+cbind(
+  surv_outcome,
+  remain_prob = predict(km_est, times = surv_outcome$min_time,
+            level.chaos = 2,
+            type = "surv"),
+  wt = (1 - surv_outcome$cens_status) / 
+    predict(km_est, times = surv_outcome$min_time,
+            level.chaos = 2,
+            type = "surv")
+)
+predict(km_est, times = surv_outcome$eventtime,
+            level.chaos = 2,
+            type = "surv") #== surv_outcome$status
+
+(1 - surv_outcome$cens_status) / 
+    predict(km_est, times = surv_outcome$eventtime,
+            level.chaos = 2,
+            type = "surv")
+```
+
+
+```{r, eval = F}
+surv_outcome <- sim_surv_outcomes(betas_real, mod_data, 1.5, 0.1, 0.05, 10)
+cens <- rexp()
+
 surv_outcome <- simsurv(lambdas = 0.1, gammas = 1.5, 
-        betas = c(intercept = 0.5,
-                  const = -0.5,
-                  sin1 = .1,
-                  cos1 = 0.2,
-                  sin2 = -.4,
-                  cos2 = .2), 
+        betas = betas_real, 
         x = mod_data, 
         maxt = 5)
+
 
 head(surv_outcome)
 
 surv_outcome %>% summary
 ```
+
+```{r}
+surv_outcome
+```
+
+
+
+```{r}
+
+```
+
+
 
 ## Fit model
 
@@ -241,17 +316,24 @@ fit_cens_fglm <- function(design_matrix,
                           outcome_matrix,
                           max_iter = 10000,
                           tol = 1e-8,
-                          step = 0.1) {
+                          step = 0.1,
+                          weights = TRUE) {
   
   X <- as.matrix(design_matrix)
-  y <- as.matrix(outcome_matrix) # needs "status" and "eventtime" cols
+  y <- as.matrix(outcome_matrix) 
+  # y needs "status", "eventtime", "cens_status", "min_time" cols
   
   # Estimate KM 
-  # km_est <- prodlim(Hist(eventtime, status) ~ 1, data = as.data.frame(y))
-  # weights <- calc_ipc_weights(km_est,
-  #                           y[, "status"],
-  #                           y[, "eventtime"])
-  weights <- rep(1, nrow(y))
+  if (weights) {
+    km_est <- prodlim(Hist(eventtime, cens_status) ~ 1, data = as.data.frame(y))
+    weights <- calc_ipc_weights(km_est,
+                                y[, "cens_status"],
+                                y[, "min_time"])
+  } else {
+    weights <- rep(1, nrow(y))
+  }
+  
+  
   
   n <- nrow(X)
   L <- ncol(X)
@@ -278,7 +360,7 @@ fit_cens_fglm <- function(design_matrix,
   while (any(diff > tol) && it <= max_iter) {
     it <- it + 1
     # print(it)
-    print(beta_curr)
+    # print(beta_curr)
     
     # Update mean and linear predictor
     eta_curr <- calc_eta(beta_curr, X)
@@ -298,44 +380,64 @@ fit_cens_fglm <- function(design_matrix,
     # Update V, D
     D_curr <- calc_D(X, gprime_curr, sigma_sq_curr, weights)
     
-    # Calculate covariance matrix
+    # Calculate covariance matrix Theta
     I_beta <- calc_I_beta(X, gprime_curr, sigma_sq_curr, weights)
+    I_beta_inv <- chol2inv(chol(I_beta))
     Gamma_beta <- calc_Gamma_beta(X, gprime_curr, sigma_sq_curr, weights)
-    Gamma_beta_inv <- chol2inv(chol(Gamma_beta)) #solve(Gamma_beta, tol = -1)
+    Gamma_beta_inv <- chol2inv(chol(Gamma_beta))
+    
     Theta <- I_beta %*% Gamma_beta_inv %*% I_beta
     Theta_inv <- chol2inv(chol(Theta))
+    
+    # print(Theta_inv)
+    
+    ###########
+    wts <- c(weights * gprime_curr ^ 2 / sigma_sq_curr)
+    W <- diag(wts)
+    # W_inv <- diag(1 / wts)
+    
+    wts_inv <- 1 / wts
+    wts_inv[is.infinite(wts_inv)] <- 0
+    
+    # print(wts_inv)
+
+    Var_est <- t(X) %*% W %*% X
+    Var_inv <- chol2inv(chol(Var_est))
+    
+    # print(Var_inv)
 
     # Update beta
     ###########
     # Approach 1
-    # beta_diff <- Theta_inv %*%
-    #   t(D_curr) %*% diag(c(1 / sqrt(sigma_sq_curr))) %*%
-    #   (y[, "status"] - mu_curr)
-    # beta <- beta_curr + step * beta_diff
+    # beta_diff <- Theta %*% #(Theta_inv / n) %*%
+    beta_diff <- (Theta_inv / n) %*%
+    # beta_diff <- Var_inv %*%
+      t(D_curr) %*% diag(c(1 / sqrt(sigma_sq_curr))) %*%
+      (y[, "status"] - mu_curr)
+    beta <- beta_curr + step * beta_diff
     
     ############
     # Approach 2
-    wts <- c(weights * gprime_curr ^ 2 / sigma_sq_curr)
-    W <- diag(wts)
-    W_inv <- diag(1 / wts)
-    
-    Var_est <- t(X) %*% W %*% X
-    Var_inv <- chol2inv(chol(Var_est))
-
-    z_curr <- eta_curr + (y[, "status"] - mu_curr) / wts
-    beta <- Var_inv %*% t(X) %*% W %*% z_curr
+    # z_curr <- eta_curr + step * (y[, "status"] - mu_curr) * wts_inv
+    # beta <- Var_inv %*% t(X) %*% W %*% z_curr
     
     ############
     # Difference
     diff <- abs(beta - beta_curr) / beta
+    # print(diff)
     beta_curr <- beta
+    # print(beta_curr)
   }
   
   results <- list(
     "beta" = beta_curr,
     "mu" = mu_curr,
     "sigma_sq" = sigma_sq_curr,
-    "cov" = Theta,
+    "Theta" = Theta,
+    "Var_est" = Var_est,
+    "Var_inv" = Var_inv,
+    "I_beta" = I_beta,
+    "I_beta_inv" = I_beta_inv,
     "n_iter" = it
   )
   
@@ -344,24 +446,12 @@ fit_cens_fglm <- function(design_matrix,
 
 ```
 
-```{r}
-weights <- rep(1, nrow(surv_outcome))
-beta_0 <- rep(1, ncol(dat))
-mu_0 <- calc_eta(beta_0, dat) |>  
-    calc_mu()
-  gprime_0 <- calc_gprime(mu)
-  
-sigma_sq_curr <- estimate_sigma_sq(mu,
-                                       y,
-                                       "bernoulli")   
-rep(gprime_0, times = ncol(dat)) / 
-    rep(sigma_sq_curr, times = ncol(dat)) * #sqrt(sigma_sq_curr), times = ncol(dat)) * 
-    rep(weights, times = ncol(dat))
-```
 
 
 ```{r}
-mod_results <- fit_cens_fglm(mod_data, surv_outcome, step = .1)
+mod_results <- fit_cens_fglm(mod_data, surv_outcome, 
+                             step = .1, 
+                             weights = TRUE)
 ```
 
 
@@ -371,16 +461,220 @@ mod_results <- fit_cens_fglm(mod_data, surv_outcome, step = .1)
 print(paste0("# Iterations: ", mod_results$n_iter))
 
 mod_results$beta
-# betas_real - mod_results$beta 
 
 betas_real
 ```
 
+In the simplified case with no censoring and binomial outcomes: 
+
+    - The calculation of$(X'WX)^{-1}$ (used in updates of $\beta$) matches $I_{\beta}^{-1}/ n$ and $\Theta^{-1} / n$.
+    - Unclear why factor of 1/n is present in $\Theta^{-1} / n$.
+    
+In the case of interest with time-to-event outcomes. With predictors NOT derived from functional data:
+
+    - The calculation of$(X'WX)^{-1}$ matches $I_{\beta} / n$. But $I_{\beta} / n$ is not the covariance matrix with censoring.
+    - 
+
+```{r}
+print("Theta")
+# I_beta %*% Gamma_beta_inv %*% I_beta
+mod_results$Theta #* nrow(mod_data) ^ 3
+
+print("Theta_inv / n")
+chol2inv(chol(mod_results$Theta)) / nrow(mod_data)
+
+print("X'WX")
+# X'WX
+mod_results$Var_est
+
+print("X'WX / n")
+# X'WX / n
+mod_results$Var_est / nrow(mod_data)
+
+print("I_beta")
+# I_beta
+mod_results$I_beta
+
+print("(X'WX)^{-1}")
+# (X'WX)^{-1} - current correct results uses this
+mod_results$Var_inv
+
+print("I_beta^{-1} / n")
+mod_results$I_beta_inv / nrow(mod_data)
+
+```
+
+Binomial
 ```{r}
 library(geepack)
+
 gee_data <- bind_cols(surv_outcome, mod_data[2:ncol(mod_data)]) |> 
   mutate(id = row_number())
 
-geeglm(status ~ x1 + x2 + x3, family = binomial, data = gee_data, id = id)
+geeglm(status ~ x1 + x2 + x3, family = binomial, data = gee_data, 
+       id = id)
+```
+
+Functional. Does not run.
+```{r, eval = F}
+
+km_est <- prodlim(Hist(eventtime, cens_status) ~ 1, 
+                  data = as.data.frame(surv_outcome))
+ipc_weights <- calc_ipc_weights(km_est,
+                            surv_outcome[, "cens_status"],
+                            surv_outcome[, "min_time"])
+
+gee_data <- bind_cols(surv_outcome, mod_data[2:ncol(mod_data)]) |> 
+  mutate(id = row_number()) |> 
+  print()
+# gee_data
+# mod_results$beta
+geeglm(#status ~ x1 + x2 + x3,
+       status ~ const + sin1 + cos1 + sin2 + cos2,
+       family = binomial, data = gee_data, 
+       weights = as.matrix(ipc_weights),
+       id = id)
+```
+
+## Simulation
+
+### Simulate binomial outcomes for non-functional data.
+
+```{r}
+
+simulate_binomial_dataset <- function(n, betas_real) {
+  p1 <- 0.75
+  p2 <- 0.1
+  
+  x1 <- rbinom(n, 1, p1)
+  x2 <- rbinom(n, 1, p2)
+  x3 <- rnorm(n)
+  
+  mod_data <- bind_cols(
+    intercept = rep(1, n),
+    x1 = x1,
+    x2 = x2,
+    x3 = x3
+  ) |> 
+    as.data.frame()
+  
+  
+  eta <- as.matrix(mod_data) %*% betas_real
+  p <- calc_mu(eta)
+  outcome <- rbinom(n, 1, p)
+  
+  mod_data <- bind_cols(
+    status = outcome,
+    mod_data
+  ) |> 
+    mutate(id = row_number()) |> 
+    as.data.frame()
+  
+}
+
+simulate_binomial_datasets <- function(num, n, betas_real) {
+  lapply(1:num, function(x) simulate_binomial_dataset(n, betas_real))
+}
+```
+
+
+```{r}
+set.seed(123)
+
+k <- 200
+n <- 500
+
+betas_real <- c(intercept = 2,
+                x1 = -5,
+                x2 = 5,
+                x3 = 2)
+
+data <- simulate_binomial_datasets(k, n, betas_real)
+```
+
+
+```{r}
+ests <- lapply(data,
+               function(x) {
+                 fit_cens_fglm(x |> select(intercept, x1, x2, x3),
+                               x |> select(status),
+                               step = .1,
+                               weights = FALSE)
+               }
+)
+```
+
+
+```{r}
+betas <- lapply(ests, function(x) x$beta)
+beta_frame <- as.data.frame(do.call(cbind, betas)) |> t()
+colnames(beta_frame) <- names(betas_real)
+
+beta_frame |> 
+  summary()
+betas_real
+```
+
+### Simulate functional outcomes
+
+```{r, eval = F}
+simulate_functional_outcomes <- function(num, data, betas_real) {
+  lapply(1:num, function(i) {
+    sim_surv_outcomes(betas_real, data, 
+                      shape = 0.2, 
+                      scale = 0.5, 
+                      cens_exp_rate = 0.1,
+                      time_cutoff = 5, 
+                      cens_method = "random") |> 
+      mutate(min_time = pmin(eventtime, rep(5, times = nrow(data))))
+  })
+}
+```
+
+```{r, eval = F}
+set.seed(123)
+
+k <- 200
+n <- 500
+
+# betas_real <- c(intercept = 0.5,
+#                 const = -0.5,
+#                 sin1 = .1,
+#                 cos1 = 0.2,
+#                 sin2 = -.4,
+#                 cos2 = .2)
+
+betas_real <- c(intercept = 0.2,
+                x1 = -0.5,
+                x2 = 0.5,
+                x3 = 0.2)
+
+data_list <- simulate_functional_outcomes(k, mod_data, betas_real)
+
+data_list[[1]] |> head()
+
+data_list[[1]] |> summary()
+```
+
+```{r, eval = F}
+ests <- lapply(data_list,
+               function(x) {
+                 fit_cens_fglm(mod_data, 
+                               x)
+               }
+)
+
+```
+
+
+
+```{r, eval = F}
+betas <- lapply(ests, function(x) x$beta)
+beta_frame <- as.data.frame(do.call(cbind, betas)) |> t()
+colnames(beta_frame) <- names(betas_real)
+
+beta_frame |> 
+  summary()
+betas_real
 ```
 

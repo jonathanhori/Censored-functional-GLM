@@ -49,12 +49,66 @@ process_functional_data <- function(ids,
 }
 
 
+weib_time <- function(eta, shape, scale) {
+  n <- length(eta)
+  u <- runif(n)
+  (- log(u) / (scale * exp(eta))) ^ (1 / shape)
+}
 
-calc_ipc_weights <- function(surv_fn_estimator,
-                             outcome_col, 
-                             time_to_event_col) {
-  (1 - outcome_col) / 
-    predict(surv_fn_estimator, times = time_to_event_col,
+sim_surv_outcomes <- function(betas_real, data, 
+                              shape = 1.5, 
+                              scale = 0.1, 
+                              cens_exp_rate = 0.1, 
+                              time_cutoff = Inf,
+                              time_max = Inf,
+                              cens_method = "None") {
+  eta <- as.matrix(data) %*% betas_real
+  n <- length(eta)
+  times_actual <- weib_time(eta, shape, scale)[, 1]
+  # print(times_actual)
+  
+  if (cens_method == "None") {
+    print("No censoring applied, time_obs = times_actual")
+    time_cens <- rep(time_cutoff, n)
+    time_obs <- times_actual
+    
+    status <- as.numeric(times_actual <= time_cutoff)
+    cens_status <- as.numeric(time_max <= times_actual)
+    
+  } else if (cens_method == "random") {
+    time_cens <- rexp(n, rate = cens_exp_rate)
+    # time_cens <- pmax(times_actual, time_cens)
+    time_obs <- pmin(times_actual, time_cens)
+    
+    status <- as.numeric(times_actual <= time_cutoff)
+    cens_status <- as.numeric(time_cens <= times_actual & 
+                                time_cens <= time_cutoff)
+    
+  } else if (cens_method == "fixed") {
+    time_cens <- rep(time_cutoff, n)
+    time_obs <- pmin(times_actual, time_cens)
+
+    status <- as.numeric(times_actual <= time_cutoff)
+    cens_status <- as.numeric(time_max <= times_actual)
+    
+  } else {
+    print("Censoring not supported")
+  }
+  
+  bind_cols(id = 1:n,
+            eventtime = time_obs,
+            # realtime = times_actual,
+            # censtime = time_cens,
+            status = status,
+            cens_status = cens_status)
+}
+
+
+calc_ipc_weights <- function(cens_dist_estimator,
+                             cens_status_col, 
+                             min_time_col) {
+  (1 - cens_status_col) / 
+    predict(cens_dist_estimator, times = as.matrix(min_time_col),
             level.chaos = 2,
             type = "surv")
 }
@@ -146,8 +200,8 @@ calc_Gamma_beta <- function(data_matrix,
   t(data_matrix) %*%
     diag(c(sigma_sq)) %*%
     # diag(c(gprime ^ 2 * weights ^ 2 / sigma_sq)) %*%
-    data_matrix #/
-    # nrow(data_matrix)
+    data_matrix /
+    nrow(data_matrix)
   
   # return(Gamma_beta)
 }
