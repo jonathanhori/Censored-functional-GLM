@@ -130,6 +130,7 @@ fit_cens_fglm <- function(design_matrix,
   
   # initialize values at starting iteration
   beta_0 <- chol2inv(chol((t(X) %*% X))) %*% t(X) %*% y[, "status"]
+  # beta_0 <- solve(t(X) %*% X) %*% t(X) %*% y[, "status"]
   sigma_sq_0 <- rep(1, n)
   mu_0 <- calc_eta(beta_0, X) |>  
     calc_mu()
@@ -142,6 +143,8 @@ fit_cens_fglm <- function(design_matrix,
   mu_curr <- mu_0
   gprime_curr <- gprime_0
   D_curr <- D_0
+  Var_est <- matrix(nrow = L, ncol = L)
+  Var_inv <- matrix(nrow = L, ncol = L)
   
   diff <- rep(1, L)
   it <- 0
@@ -171,16 +174,15 @@ fit_cens_fglm <- function(design_matrix,
     # 
     # Theta <- I_beta %*% Gamma_beta_inv %*% I_beta
     # Theta_inv <- chol2inv(chol(Theta))
-    
+
     # print(Theta_inv)
     
     ###########
     wts <- c(weights * gprime_curr ^ 2 / sigma_sq_curr)
     W <- diag(wts)
-    wts_inv <- 1 / wts
-    wts_inv[is.infinite(wts_inv)] <- 0
-    
+    # print(W)
     Var_inv <- t(X) %*% W %*% X
+    # print(Var_inv)
     Var_est <- chol2inv(chol(Var_inv))
     
     # Update beta
@@ -195,6 +197,8 @@ fit_cens_fglm <- function(design_matrix,
     
     ############
     # Approach 2
+    # wts_inv <- 1 / wts
+    # wts_inv[is.infinite(wts_inv)] <- 0
     # z_curr <- eta_curr + step * (y[, "status"] - mu_curr) * wts_inv
     # beta <- Var_inv %*% t(X) %*% W %*% z_curr
     
@@ -213,10 +217,9 @@ fit_cens_fglm <- function(design_matrix,
   I_beta_inv <- chol2inv(chol(I_beta))
   Gamma_beta <- calc_Gamma_beta(X, gprime_curr, sigma_sq_curr, weights)
   Gamma_beta_inv <- chol2inv(chol(Gamma_beta))
-  
+
   Theta <- I_beta %*% Gamma_beta_inv %*% I_beta
   Theta_inv <- chol2inv(chol(Theta))
-  
   
   ############
   # AIC
@@ -224,8 +227,6 @@ fit_cens_fglm <- function(design_matrix,
                         sqrt(sigma_sq_curr)) ^ 2 * weights)) + 
     2 * L
   
-  
-
   ############
   results <- list(
     "beta" = beta_curr,
@@ -238,11 +239,54 @@ fit_cens_fglm <- function(design_matrix,
     # "I_beta_inv" = I_beta_inv,
     "n_iter" = it,
     "aic" = aic,
-    "data" = list(
+    "fitdata" = list(
       "X" = X,
       "y" = y
     )
   )
+}
+
+
+
+################################################################################
+predict_fglm <- function(object,
+                         newdata) {
+  calc_mu(newdata %*% object$beta)
+}
+
+
+confint_fglm <- function(object, 
+                         parm = "mu",
+                         # func_basis,
+                         level = 0.95) {
+  Theta <- object$Theta
+  X <- object$fitdata$X
+  # beta <- object$beta
+  
+  npred <- ncol(X)
+  n <- nrow(X)
+  
+  if (parm == "mu") {
+    decomp <- eigen(Theta, symmetric = TRUE)
+    
+    c_alpha <- (npred + sqrt(2 * npred) * -qnorm((1 - level) / 2)) / n
+    
+    # eta <- X %*% beta
+    muhat <- predict_fglm(object, X) #calc_mu(eta)
+    gprime <- calc_gprime(muhat)
+    
+    epsilon_star_squared <- (X %*% decomp$vectors) ^ 2
+    summand <- epsilon_star_squared %*% diag(1 /decomp$values)
+    
+    interval <- list(
+      "lower" = muhat - abs(gprime) * sqrt(c_alpha * rowSums(summand)),
+      "upper" =  muhat + abs(gprime) * sqrt(c_alpha * rowSums(summand))
+    )
+  }
+  
+  
+  return(interval)
+  
 }
 
 

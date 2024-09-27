@@ -29,7 +29,7 @@ library(geepack)
 
 
 ```{r}
-source("./fit_methods.R")
+source("./model_methods.R")
 source("./data_methods.R")
 source("./sim_methods.R")
 ```
@@ -146,6 +146,13 @@ head(mod_data)
 
 #### Alternatively, simulate non-functional predictors
 
+$$
+Y_i = x_i'\beta \\
+X_1 \sim Bern(0.75) \\
+X_2 \sim Bern(0.1) \\
+X_3 \sim N(0, 1)
+$$
+
 ```{r, eval = F}
 set.seed(123)
 
@@ -166,7 +173,7 @@ mod_data <- bind_cols(
 ) |> 
   as.data.frame()
 
-dat <- as.matrix(mod_data)
+# dat <- as.matrix(mod_data)
 
 head(mod_data)
 ```
@@ -183,12 +190,18 @@ Simulate outcomes from binomial distribution.
 
 ```{r, eval = F}
 set.seed(123)
-betas_real <- c(intercept = 0.5,
-                const = -0.5,
-                sin1 = .1,
-                cos1 = 0.2,
-                sin2 = -.4,
-                cos2 = .2)
+# betas_real <- c(intercept = 0.5,
+#                 const = -0.5,
+#                 sin1 = .1,
+#                 cos1 = 0.2,
+#                 sin2 = -.4,
+#                 cos2 = .2)
+
+
+betas_real <- c(intercept = 2,
+                x1 = -5,
+                x2 = 2,
+                x3 = 5)
 
 dat <- as.matrix(mod_data)
 
@@ -196,6 +209,7 @@ eta <- dat %*% betas_real
 p <- calc_mu(eta)
 surv_outcome <- rbinom(nrow(dat), 1, p)
 surv_outcome <- data.frame(status = surv_outcome)
+surv_outcome_binom <- surv_outcome
 ```
 
 
@@ -219,35 +233,43 @@ surv_outcome %>% summary
 
 Simulate time-to-event outcomes. Outcome times sampled from Weibull distribution with shape parameter $\gamma = 0.2$ and scale parameter $\lambda = 0.5$.
 
+Following https://onlinelibrary.wiley.com/doi/abs/10.1002/sim.2059
+
+
 ```{r}
 set.seed(123)
 
-betas_real <- c(intercept = 0.5,
-                const = -0.5,
-                sin1 = .1,
-                cos1 = 0.2,
-                sin2 = -.4,
-                cos2 = .2)
+# betas_real <- c(intercept = 0.5,
+#                 const = -0.5,
+#                 sin1 = .1,
+#                 cos1 = 0.2,
+#                 sin2 = -.4,
+#                 cos2 = .2)
 
-# betas_real <- c(intercept = 0.2,
-#                 x1 = -0.5,
-#                 x2 = 0.5,
-#                 x3 = 0.2)
+betas_real <- c(intercept = 2,
+                x1 = -5,
+                x2 = 2,
+                x3 = 5)
 
 
 surv_outcome <- sim_surv_outcomes(betas_real, mod_data, 
-                                  shape = 2.0, 
-                                  scale = 5.0, 
-                                  cens_exp_rate = 0.1,
+                                  shape = 0.5, 
+                                  scale = 1, 
+                                  cens_exp_rate = 0.05,
                                   time_cutoff = 5, 
                                   cens_method = "random")
 
 surv_outcome <- surv_outcome |> 
   mutate(min_time = pmin(eventtime, 5))
 
-surv_outcome
+surv_outcome |> 
+  head()
 
 summary(surv_outcome)
+
+
+surv_outcome |> 
+  arrange(eventtime)
 
 ```
 
@@ -261,10 +283,16 @@ surv_outcome
 
 
 ```{r}
+
 # 1 - pweibull(1, shape=0.2, scale = .5)
+
 curve(1 - pweibull(x, shape=2.0, scale = 5), from=0, to=10)
+curve(1 - pweibull(x, shape=1.5, scale = 1), from=0, to=10, add = TRUE)
 curve(1 - pweibull(x, shape=2.0, scale = 6), from=0, to=10, col = 'red', add = TRUE)
-curve(1 - pexp(x, rate = 0.1), from=0, to=10, col = 'blue', add = TRUE)
+curve(1 - pexp(x, rate = 0.5), from=0, to=10, col = 'blue', add = TRUE)
+
+rweibull(10, shape=2.0, scale = 5)
+rweibull(10, shape=1.5, scale = 1)
 
 ```
 
@@ -302,7 +330,7 @@ predict(km_est, times = surv_outcome$eventtime,
 ```
 
 
-```{r, eval = F}
+```{r, echo = F, eval = F}
 surv_outcome <- sim_surv_outcomes(betas_real, mod_data, 1.5, 0.1, 0.05, 10)
 cens <- rexp()
 
@@ -316,11 +344,6 @@ head(surv_outcome)
 
 surv_outcome %>% summary
 ```
-
-```{r}
-surv_outcome
-```
-
 
 
 ## Model fitting
@@ -362,56 +385,34 @@ bench::mark(
 
 ```
 
+```{r}
+mod_data |> 
+  summary()
+
+surv_outcome |> 
+  summary()
+
+surv_outcome_binom |> 
+  summary()
+```
 
 
 ```{r}
-mod_results <- fit_cens_fglm(mod_data, surv_outcome, 
-                             step = .1, 
+as.matrix(surv_outcome)
+as.matrix(surv_outcome_binom)
+as.matrix(surv_outcome[, "status"])
+surv_outcome["status"] <- surv_outcome_binom["status"]
+
+mod_results <- fit_cens_fglm(mod_data, 
+                             surv_outcome,
+                             # surv_outcome[, "status"],
+                             # surv_outcome_binom,
+                             step = 0.1,
                              weights = TRUE)
 ```
 
 
-### Estimate confidence intervals
 
-```{r}
-confint_fglm <- function(object, 
-                         func_basis,
-                         level = 0.95) {
-  Theta <- object$Theta
-  X <- object$data$X
-  beta <- object$data$beta
-  
-  npred <- ncol(X)
-  n <- nrow(X)
-  
-  decomp <- eigen(Theta, symmetric = TRUE)
-  
-  c_alpha <- (npred + sqrt(w * npred) * qnorm(-(1 - level) / 2)) / 2
-  
-  eta <- X %*% beta
-  muhat <- calc_mu(eta)
-  gprime <- calc_gprime(muhat)
-  
-  # summation <- 
-  
-  list(
-    "lower" = muhat - abs(gprime) * sqrt(c_alpha * summation),
-    "upper" =  muhat + abs(gprime) * sqrt(c_alpha * summation)
-    )
-  
-}
-```
-
-```{r}
-func_basis
-mod_results$Theta
-decomp <- eigen(mod_results$Theta, symmetric = TRUE)
-dat
-decomp$values
-decomp$vectors
-```
-
-## Check output
 
 ```{r}
 print(paste0("# Iterations: ", mod_results$n_iter))
@@ -422,6 +423,48 @@ betas_real
 
 mod_results$aic
 ```
+
+### Estimate confidence intervals
+
+```{r}
+
+
+ci <- confint_fglm(mod_results)
+
+bind_cols(
+  y = surv_outcome$status,
+  l = ci$lower,
+  u = ci$upper
+)
+
+ci$lower
+bind_cols(
+  pmax(ci$lower, 0),
+  pmin(ci$upper, 1)
+)
+
+
+```
+
+```{r}
+func_basis
+mod_results$Theta
+decomp <- eigen(mod_results$Theta, symmetric = TRUE)
+dat
+decomp$values
+rowSums(decomp$vectors %*% diag(1 /decomp$values)) - rep(614.6, 4)
+# decomp$vectors %*% diag(1/1:4)
+
+# diag(1 /decomp$values)
+
+decomp$vectors / 0.0651349
+decomp$vectors / 0.0105431
+decomp$vectors / 0.0035375
+decomp$vectors / 0.0006003
+
+```
+
+## Check output
 
 
 Check binomial oucomes using `geeglm`.
@@ -438,23 +481,51 @@ geeglm(status ~ x1 + x2 + x3, family = binomial, data = gee_data,
 Check outcomes for time-to-event outcomes.
 ```{r}
 
-km_est <- prodlim(Hist(eventtime, cens_status) ~ 1, 
+km_est <- prodlim(Hist(eventtime, cens_status) ~ 1,
                   data = as.data.frame(surv_outcome))
 ipc_weights <- calc_ipc_weights(km_est,
                             surv_outcome[, "cens_status"],
                             surv_outcome[, "min_time"])
 
-gee_data <- bind_cols(surv_outcome, mod_data[2:ncol(mod_data)]) |> 
-  mutate(id = row_number())
-
-geeglm(#status ~ x1 + x2 + x3,
-       status ~ const + sin1 + cos1 + sin2 + cos2,
+gee_data <- bind_cols(surv_outcome, 
+                      mod_data[2:ncol(mod_data)]) |> mutate(id = row_number())
+gee_data
+geeglm(status ~ x1 + x2 + x3,
+       # status ~ const + sin1 + cos1 + sin2 + cos2,
        family = binomial, data = gee_data, 
+       # weights = rep(1, nrow(gee_data)), #as.matrix(ipc_weights),
        weights = as.matrix(ipc_weights),
        id = id)
 ```
 
 ## Simulation
+
+### Determine dimension for functional decomposition using AIC
+
+```{r}
+
+calc_fpreds_for_dim <- function(p,
+                                func_data) {
+  times <- unique(func_data$days_scaled)
+  func_basis <- create_basis(p, 
+                           times,
+                           "fourier")
+  
+  fpreds <- process_functional_data(func_data$ID,
+                                  func_data$days_scaled,
+                                  func_data$nEggs,
+                                  func_basis)
+}
+
+```
+
+
+### Determine sensitivity to censoring level
+
+At 
+
+### Determine sensitivity to event rate
+
 
 ### Simulate binomial outcomes for non-functional data.
 

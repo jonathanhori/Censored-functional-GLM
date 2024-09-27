@@ -9,14 +9,16 @@ weib_time <- function(eta, shape, scale) {
 
 sim_surv_outcomes <- function(betas_real, data, 
                               shape = 1.5, 
-                              scale = 0.1, 
-                              cens_exp_rate = 0.1, 
+                              scale = 1, 
+                              # cens_scale_diff = 1,
+                              cens_exp_rate = 0.1,
                               time_cutoff = Inf,
                               time_max = Inf,
                               cens_method = "None") {
   eta <- as.matrix(data) %*% betas_real
   n <- length(eta)
   times_actual <- weib_time(eta, shape, scale)[, 1]
+  # time_cens <- weib_time(eta, shape, scale + cens_scale_diff)[, 1]
   # print(times_actual)
   
   if (cens_method == "None") {
