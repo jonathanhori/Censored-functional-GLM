@@ -34,7 +34,8 @@ sim_surv_outcomes <- function(betas_real, data,
     # time_cens <- pmax(times_actual, time_cens)
     time_obs <- pmin(times_actual, time_cens)
     
-    status <- as.numeric(times_actual <= time_cutoff)
+    status <- as.numeric(times_actual <= time_cutoff & 
+                           times_actual <= time_cens)
     cens_status <- as.numeric(time_cens <= times_actual & 
                                 time_cens <= time_cutoff)
     
@@ -60,9 +61,9 @@ sim_surv_outcomes <- function(betas_real, data,
 simulate_functional_outcomes <- function(num, data, betas_real) {
   lapply(1:num, function(i) {
     sim_surv_outcomes(betas_real, data, 
-                      shape = 0.2, 
-                      scale = 0.5, 
-                      cens_exp_rate = 0.1,
+                      shape = 0.5, 
+                      scale = 1, 
+                      cens_exp_rate = 0.05,
                       time_cutoff = 5, 
                       cens_method = "random") |> 
       mutate(min_time = pmin(eventtime, rep(5, times = nrow(data))))

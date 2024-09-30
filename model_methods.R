@@ -3,10 +3,13 @@
 calc_ipc_weights <- function(cens_dist_estimator,
                              cens_status_col, 
                              min_time_col) {
-  (1 - cens_status_col) / 
-    predict(cens_dist_estimator, times = as.matrix(min_time_col),
-            level.chaos = 2,
-            type = "surv")
+  ghat_t <- predict(cens_dist_estimator, times = as.matrix(min_time_col),
+                    level.chaos = 2,
+                    type = "surv")
+  list(
+    "weights" = (1 - cens_status_col) / ghat_t,
+    "ghat_t" = ghat_t
+  )
 }
 
 
@@ -50,28 +53,36 @@ calc_D <- function(data_matrix,
                    gprime,
                    sigma_sq,
                    weights) {
-  data_matrix * rep(gprime, times = ncol(data_matrix)) / 
-    rep(sqrt(sigma_sq), times = ncol(data_matrix)) * 
-    rep(weights, times = ncol(data_matrix)) #/ 
-    # nrow(data_matrix)
+  wts <- gprime / sqrt(sigma_sq) * weights
+  
+  data_matrix * rep(wts, times = ncol(data_matrix))
+  
+  # data_matrix * rep(gprime, times = ncol(data_matrix)) /
+  #   rep(sqrt(sigma_sq), times = ncol(data_matrix)) *
+  #   rep(weights, times = ncol(data_matrix)) #/
+  #   # nrow(data_matrix)
+  
+  # diag(c(weights)) %*% diag(1 / c(sqrt(sigma_sq))) %*% 
+  #   diag(c(gprime)) %*% data_matrix
 }
 
 calc_I_beta <- function(data_matrix,
                    gprime,
                    sigma_sq,
                    weights) {
-  I_beta <- matrix(0, nrow = ncol(data_matrix), ncol = ncol(data_matrix))
-  for (i in 1:nrow(data_matrix)) {
-    eet <- data_matrix[i, ] %*% t(data_matrix[i, ])
-    I_beta <- I_beta + 
-      weights[i] * gprime[i] ^ 2 / sigma_sq[i] / nrow(data_matrix) * 
-      eet
-  }
+  # I_beta <- matrix(0, nrow = ncol(data_matrix), ncol = ncol(data_matrix))
+  # for (i in 1:nrow(data_matrix)) {
+  #   eet <- data_matrix[i, ] %*% t(data_matrix[i, ])
+  #   I_beta <- I_beta + 
+  #     weights[i] * gprime[i] ^ 2 / sigma_sq[i] / nrow(data_matrix) * 
+  #     eet
+  # }
   
-  # I_beta_alt <- t(data_matrix) %*%
-  #   diag(c(gprime ^ 2 * weights / sigma_sq)) %*%
-  #   data_matrix /
-  #   nrow(data_matrix)
+  I_beta <- t(data_matrix) %*%
+    # diag(c(gprime ^ 2 * weights / sigma_sq)) %*%
+    Diagonal(x = as.vector(gprime ^ 2 * weights / sigma_sq)) %*%
+    data_matrix /
+    nrow(data_matrix)
   # 
   # print(I_beta)
   # print(I_beta_alt)
@@ -94,8 +105,9 @@ calc_Gamma_beta <- function(data_matrix,
   # }
   
   t(data_matrix) %*%
-    diag(c(sigma_sq)) %*%
+    # diag(c(sigma_sq)) %*%
     # diag(c(gprime ^ 2 * weights ^ 2 / sigma_sq)) %*%
+    Diagonal(x = as.vector(gprime ^ 2 * weights ^ 2 / sigma_sq)) %*%
     data_matrix /
     nrow(data_matrix)
   
@@ -118,11 +130,14 @@ fit_cens_fglm <- function(design_matrix,
   if (weights) {
     km_est <- prodlim(Hist(eventtime, cens_status) ~ 1, 
                       data = as.data.frame(y))
-    weights <- calc_ipc_weights(km_est,
+    weight_obj <- calc_ipc_weights(km_est,
                                 y[, "cens_status"],
                                 y[, "min_time"])
+    weights <- weight_obj$weights#[, 1]
+    ghat_t <- weight_obj$ghat_t
   } else {
     weights <- rep(1, nrow(y))
+    ghat_t <- weights
   }
   
   n <- nrow(X)
@@ -178,8 +193,10 @@ fit_cens_fglm <- function(design_matrix,
     # print(Theta_inv)
     
     ###########
-    wts <- c(weights * gprime_curr ^ 2 / sigma_sq_curr)
-    W <- diag(wts)
+    wts <- as.vector(weights * gprime_curr ^ 2 / sigma_sq_curr)
+    # wts <- c(weights * gprime_curr) # ^ 2 / sigma_sq_curr) # simplifies
+    # W <- diag(wts)
+    W <- Diagonal(x = wts)
     # print(W)
     Var_inv <- t(X) %*% W %*% X
     # print(Var_inv)
@@ -191,7 +208,7 @@ fit_cens_fglm <- function(design_matrix,
     # beta_diff <- Theta %*%
     # beta_diff <- (Theta_inv / n) %*%
     beta_diff <- Var_est %*%
-      t(D_curr) %*% diag(c(1 / sqrt(sigma_sq_curr))) %*%
+      t(D_curr) %*% Diagonal(x = as.vector(1 / sqrt(sigma_sq_curr))) %*% #diag(c(1 / sqrt(sigma_sq_curr))) %*% #Diagonal(x = c(1 / sqrt(sigma_sq_curr))) %*%
       (y[, "status"] - mu_curr)
     beta <- beta_curr + step * beta_diff
     
@@ -209,6 +226,8 @@ fit_cens_fglm <- function(design_matrix,
     beta_curr <- beta
     # print(beta_curr)
   }
+  
+  rownames(beta_curr) <- colnames(X)
   
   #############
   # If Theta is not used in updates of beta, calculate only once
@@ -229,11 +248,13 @@ fit_cens_fglm <- function(design_matrix,
   
   ############
   results <- list(
-    "beta" = beta_curr,
-    "mu" = mu_curr,
-    "sigma_sq" = sigma_sq_curr,
-    "Theta" = Theta,
-    "Var_est" = Var_est,
+    "beta" = as.matrix(beta_curr),
+    "mu" = as.matrix(mu_curr),
+    "sigma_sq" = as.matrix(sigma_sq_curr),
+    "Theta" = as.matrix(Theta),
+    "Var_est" = as.matrix(Var_est),
+    "weights" = weights,
+    "ghat_t" = ghat_t,
     # "Var_inv" = Var_inv,
     # "I_beta" = I_beta,
     # "I_beta_inv" = I_beta_inv,
@@ -251,28 +272,27 @@ fit_cens_fglm <- function(design_matrix,
 ################################################################################
 predict_fglm <- function(object,
                          newdata) {
-  calc_mu(newdata %*% object$beta)
+  calc_mu(as.matrix(newdata) %*% as.vector(object$beta))
 }
 
 
 confint_fglm <- function(object, 
-                         parm = "mu",
+                         parm = "beta",
                          # func_basis,
                          level = 0.95) {
   Theta <- object$Theta
   X <- object$fitdata$X
-  # beta <- object$beta
+  betahat <- object$beta
   
   npred <- ncol(X)
   n <- nrow(X)
   
+  c_alpha <- (npred + sqrt(2 * npred) * -qnorm((1 - level) / 2)) / n
+  
   if (parm == "mu") {
     decomp <- eigen(Theta, symmetric = TRUE)
     
-    c_alpha <- (npred + sqrt(2 * npred) * -qnorm((1 - level) / 2)) / n
-    
-    # eta <- X %*% beta
-    muhat <- predict_fglm(object, X) #calc_mu(eta)
+    muhat <- predict_fglm(object, X)
     gprime <- calc_gprime(muhat)
     
     epsilon_star_squared <- (X %*% decomp$vectors) ^ 2
@@ -282,11 +302,30 @@ confint_fglm <- function(object,
       "lower" = muhat - abs(gprime) * sqrt(c_alpha * rowSums(summand)),
       "upper" =  muhat + abs(gprime) * sqrt(c_alpha * rowSums(summand))
     )
+  } else if (parm == "eta") {
+    # same as for mu, except omitting gprime
+    decomp <- eigen(Theta, symmetric = TRUE)
+    
+    etahat <- as.matrix(X) %*% as.vector(object$beta)
+    
+    epsilon_star_squared <- (X %*% decomp$vectors) ^ 2
+    summand <- epsilon_star_squared %*% diag(1 /decomp$values)
+    
+    interval <- list(
+      "lower" = etahat - sqrt(c_alpha * rowSums(summand)),
+      "upper" =  etahat + sqrt(c_alpha * rowSums(summand))
+    )
+  } else if (parm == "beta") {
+    betahat <- object$beta
+    
+    interval <- list(
+      "lower" = betahat - sqrt(c_alpha * diag(Theta)),
+      "upper" =  betahat + sqrt(c_alpha * diag(Theta))
+    )
   }
   
-  
+
   return(interval)
-  
 }
 
 
