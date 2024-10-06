@@ -126,6 +126,10 @@ fit_cens_fglm <- function(design_matrix,
   y <- as.matrix(outcome_matrix) 
   # y needs "status", "eventtime", "cens_status", "min_time" cols
   
+  missing_rows <- is.na(y[, "eventtime"])
+  X <- X[!missing_rows, ]
+  y <- y[!missing_rows, ]
+  
   # Estimate KM 
   if (weights) {
     km_est <- prodlim(Hist(eventtime, cens_status) ~ 1, 

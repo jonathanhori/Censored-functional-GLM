@@ -2,9 +2,12 @@
 
 
 weib_time <- function(eta, shape, scale) {
+  # simulating times from proportional odds model with weibull baseline hazard
   n <- length(eta)
   u <- runif(n)
-  (- log(u) / (scale * exp(eta))) ^ (1 / shape)
+  q <- (1 - u) / u
+  (q / scale * exp(-eta)) ^ (1 / shape)
+  # (- log(u) / (scale * exp(eta))) ^ (1 / shape)
 }
 
 sim_surv_outcomes <- function(betas_real, data, 
@@ -58,12 +61,15 @@ sim_surv_outcomes <- function(betas_real, data,
             cens_status = cens_status)
 }
 
-simulate_functional_outcomes <- function(num, data, betas_real) {
+simulate_functional_outcomes <- function(num, data, betas_real,
+                                         shape = 0.5,
+                                         scale = 1,
+                                         cens_exp_rate = 0.05) {
   lapply(1:num, function(i) {
     sim_surv_outcomes(betas_real, data, 
-                      shape = 0.5, 
-                      scale = 1, 
-                      cens_exp_rate = 0.05,
+                      shape = shape, 
+                      scale = scale, 
+                      cens_exp_rate = cens_exp_rate,
                       time_cutoff = 5, 
                       cens_method = "random") |> 
       mutate(min_time = pmin(eventtime, rep(5, times = nrow(data))))
@@ -98,6 +104,8 @@ simulate_binomial_dataset <- function(n, betas_real) {
   ) |> 
     mutate(id = row_number()) |> 
     as.data.frame()
+  
+  return(mod_data)
   
 }
 

@@ -365,7 +365,6 @@ data for IRLS</a>
 of orthonormal basis for <span class="math inline">\(L^2(dw)\)</span></a></li>
 <li><a href="#compute-functional-predictors" id="toc-compute-functional-predictors">Compute functional
 predictors</a></li>
-<li><a href="#alternate-dataset-pbc" id="toc-alternate-dataset-pbc">Alternate dataset: PBC</a></li>
 <li><a href="#simulate-time-to-event-outcome-for-each-subject-in-the-data" id="toc-simulate-time-to-event-outcome-for-each-subject-in-the-data">Simulate
 time-to-event outcome for each subject in the data</a></li>
 </ul></li>
@@ -383,15 +382,17 @@ existing GEE packages</a></li>
 outcomes</a></li>
 <li><a href="#evaluate-in-sample-accuracy-of-fitted-model" id="toc-evaluate-in-sample-accuracy-of-fitted-model">Evaluate in-sample
 accuracy of fitted model</a></li>
+<li><a href="#evaluate-confidence-intervals-for-beta" id="toc-evaluate-confidence-intervals-for-beta">Evaluate confidence
+intervals for <span class="math inline">\(\beta\)</span></a></li>
 <li><a href="#determine-dimension-for-functional-decomposition-using-aic" id="toc-determine-dimension-for-functional-decomposition-using-aic">Determine
 dimension for functional decomposition using AIC</a></li>
 <li><a href="#determine-sensitivity-to-censoring-level" id="toc-determine-sensitivity-to-censoring-level">Determine sensitivity
 to censoring level</a></li>
 <li><a href="#determine-sensitivity-to-event-rate" id="toc-determine-sensitivity-to-event-rate">Determine sensitivity to
 event rate</a></li>
+</ul></li>
 <li><a href="#simulate-binomial-outcomes-for-non-functional-data." id="toc-simulate-binomial-outcomes-for-non-functional-data.">Simulate
 binomial outcomes for non-functional data.</a></li>
-</ul></li>
 </ul>
 </div>
 
@@ -400,7 +401,9 @@ binomial outcomes for non-functional data.</a></li>
 <pre class="r"><code>library(fdapace)
 library(pracma)
 library(prodlim)
-library(tidyverse)</code></pre>
+library(tidyverse)
+library(Matrix)</code></pre>
+<pre><code>## Warning: package &#39;Matrix&#39; was built under R version 4.2.3</code></pre>
 <pre class="r"><code>library(ggplot2)
 library(simsurv)
 library(geepack)
@@ -567,7 +570,6 @@ head(mod_data)</code></pre>
 <div id="alternatively-simulate-non-functional-predictors" class="section level4">
 <h4>Alternatively, simulate non-functional predictors</h4>
 <p><span class="math display">\[
-Y_i = x_i&#39;\beta \\
 X_1 \sim Bern(0.75) \\
 X_2 \sim Bern(0.1) \\
 X_3 \sim N(0, 1)
@@ -618,9 +620,8 @@ mod_data_joined |&gt; head()</code></pre>
 ## 5         1  0  0 -0.1861207 44.26 -5.3065699  1.10867255 -3.6074257  4.8496553
 ## 6         1  1  0 -0.1203938 42.40 -3.5391458 -1.37677805 -2.4419656  0.7863946</code></pre>
 </div>
-</div>
-<div id="alternate-dataset-pbc" class="section level3">
-<h3>Alternate dataset: PBC</h3>
+<div id="alternate-dataset-pbc" class="section level4">
+<h4>Alternate dataset: PBC</h4>
 <pre class="r"><code>data(pbc)
 
 pbc |&gt; head()</code></pre>
@@ -648,6 +649,7 @@ pbc.preds &lt;- pbc |&gt;
 
 pbc.preds &lt;- bind_cols(intercept = rep(1, nrow(pbc.preds)), 
             pbc.preds)</code></pre>
+</div>
 </div>
 <div id="simulate-time-to-event-outcome-for-each-subject-in-the-data" class="section level3">
 <h3>Simulate time-to-event outcome for each subject in the data</h3>
@@ -700,8 +702,10 @@ surv_outcome %&gt;% summary</code></pre>
 <p>Events are recorded (<code>status = 1</code>) if <span class="math inline">\(T_i \leq t_0 \ \&amp; \ T_i \leq C_i\)</span>.</p>
 <p>Subjects are censored (<code>cens_status = 1</code>) with no event
 (<code>status = 0</code>) if <span class="math inline">\(C_i &lt; T_i \
-\&amp; \ C_i\leq t_0\)</span>. Observe (<code>status</code>,
-<code>cens_status</code>, <code>eventtime</code>).</p>
+\&amp; \ C_i\leq t_0\)</span>.</p>
+<p>Observe (<code>status</code>, <code>cens_status</code>,
+<code>eventtime</code>), with eventtime <span class="math inline">\(=
+min(T_i, C_i)\)</span></p>
 <p>Following <a href="https://onlinelibrary.wiley.com/doi/abs/10.1002/sim.2059" class="uri">https://onlinelibrary.wiley.com/doi/abs/10.1002/sim.2059</a>,
 <a href="https://stats.stackexchange.com/questions/135124/how-to-create-a-toy-survival-time-to-event-data-with-right-censoring/135129#135129" class="uri">https://stats.stackexchange.com/questions/135124/how-to-create-a-toy-survival-time-to-event-data-with-right-censoring/135129#135129</a></p>
 </div>
@@ -774,13 +778,14 @@ mod_results &lt;- fit_cens_fglm(
   mod_data_joined,
   surv_outcome,
   step = 0.1,
+  # weights = TRUE
   weights = TRUE
-  # weights = FALSE
 )</code></pre>
 <pre class="r"><code>print(paste0(&quot;# Iterations: &quot;, mod_results$n_iter, 
              &quot;, AIC: &quot;, mod_results$aic))</code></pre>
 <pre><code>## [1] &quot;# Iterations: 191, AIC: 4807.21792744988&quot;</code></pre>
-<pre class="r"><code>bind_cols(
+<pre class="r"><code># mod_results$beta
+bind_cols(
   param = rownames(mod_results$beta),
   beta_hat = mod_results$beta,
   beta_real = betas_real
@@ -823,6 +828,9 @@ mod_results.pbc$beta</code></pre>
 <h4>PROBLEM EXAMPLE</h4>
 <p>Error in inverting V. Also results in strange results from
 geeglm.</p>
+<p>HOWEVER no problem if outcomes are generated from binomial
+distribution. Issue seems to come from survival outcomes. But from
+outcome summary statistics, no clear issue.</p>
 <pre class="r"><code>set.seed(123)
 
 n &lt;- 500
@@ -859,16 +867,33 @@ surv_outcome &lt;- sim_surv_outcomes(betas_real, mod_data,
                                   cens_method = &quot;random&quot;)
 
 surv_outcome &lt;- surv_outcome |&gt; 
-  mutate(min_time = pmin(eventtime, 5))</code></pre>
+  mutate(min_time = pmin(eventtime, 5))
+
+surv_outcome |&gt; summary()
+
+ #       id          eventtime          status       cens_status   
+ # Min.   :  1.0   Min.   :0.1219   Min.   :0.000   Min.   :0.000  
+ # 1st Qu.:125.8   1st Qu.:3.1296   1st Qu.:1.000   1st Qu.:0.000  
+ # Median :250.5   Median :3.7743   Median :1.000   Median :0.000  
+ # Mean   :250.5   Mean   :3.7893   Mean   :0.864   Mean   :0.012  
+ # 3rd Qu.:375.2   3rd Qu.:4.4509   3rd Qu.:1.000   3rd Qu.:0.000  
+ # Max.   :500.0   Max.   :6.9007   Max.   :1.000   Max.   :1.000  
+ #    min_time     
+ # Min.   :0.1219  
+ # 1st Qu.:3.1296  
+ # Median :3.7743  
+ # Mean   :3.7251  
+ # 3rd Qu.:4.4509  
+ # Max.   :5.0000  </code></pre>
 </div>
 </div>
 <div id="estimate-confidence-intervals" class="section level3">
 <h3>Estimate confidence intervals</h3>
-<p>Results expressed in terms of eigenvectors <span class="math inline">\(E = [e_{-L}, \cdots, e_p]\)</span>.</p>
-<p>For <span class="math inline">\(\beta\)</span>? Instead of <span class="math inline">\(\varepsilon^* = XE\)</span> we use <span class="math inline">\([I \ P]E\)</span>?</p>
-<p>Below using <span class="math inline">\([\hat{\beta} \pm
-\sqrt{c(\alpha)diag(\Theta)}]\)</span>, but would not agree with
-Müller.</p>
+<p>Results derived in terms of eigenvectors <span class="math inline">\(E = [e_{-L}, \cdots, e_p]\)</span>.</p>
+<p>For <span class="math inline">\(\beta\)</span>.</p>
+<p>Instead of <span class="math inline">\(\varepsilon^* = XE\)</span> we
+use <span class="math inline">\([I \ P]E\)</span>? Below using <span class="math inline">\([\hat{\beta} \pm
+\sqrt{c(\alpha)diag(\Theta)}]\)</span>, but this shouldn’t be right.</p>
 <pre class="r"><code>ci_beta &lt;- confint_fglm(mod_results)
 
 bind_cols(
@@ -884,10 +909,10 @@ bind_cols(
 ## 2 x1          -5.52  -5.55 -5.5 
 ## 3 x2           0.495  0.49  0.5 
 ## 4 x3           0.862  0.83  0.89
-## 5 const       -0.410 -0.92  0.1 
+## 5 const       -0.410 -0.91  0.09
 ## 6 sin1         0.159  0.08  0.24
 ## 7 cos1         0.422  0.33  0.52
-## 8 sin2        -0.698 -0.76 -0.63
+## 8 sin2        -0.698 -0.76 -0.64
 ## 9 cos2         0.387  0.31  0.47</code></pre>
 <p>For <span class="math inline">\(\mu\)</span></p>
 <pre class="r"><code>ci_mu &lt;- confint_fglm(mod_results, &quot;mu&quot;)
@@ -908,7 +933,7 @@ bind_cols(
 ##  5     0   0     0     0   
 ##  6     0   0     0     0   
 ##  7     0   0     0     0   
-##  8     1   0.95  0.82  1   
+##  8     1   0.95  0.81  1   
 ##  9     0   0     0     0   
 ## 10     0   0     0     0   
 ## 11     1   0.86  0.52  1   
@@ -934,26 +959,26 @@ bind_cols(
 <pre><code>## # A tibble: 20 × 4
 ##        y eta[,1]  l[,1]  u[,1]
 ##    &lt;dbl&gt;   &lt;dbl&gt;  &lt;dbl&gt;  &lt;dbl&gt;
-##  1     0  -12.0  -17.8   -6.25
-##  2     0  -13.1  -18.9   -7.21
-##  3     0  -20.1  -29.2  -11   
-##  4     0   -9.75 -15.6   -3.94
+##  1     0  -12.0  -17.8   -6.22
+##  2     0  -13.1  -19.0   -7.18
+##  3     0  -20.1  -29.3  -11.0 
+##  4     0   -9.75 -15.6   -3.88
 ##  5     0   -7.31 -11.4   -3.24
-##  6     0  -15.2  -22.1   -8.26
+##  6     0  -15.2  -22.1   -8.25
 ##  7     0   -7.73 -11.6   -3.86
-##  8     1    3.05  -0.16   6.26
+##  8     1    3.05  -0.2    6.3 
 ##  9     0  -16.5  -24.3   -8.7 
-## 10     0  -12.4  -18.8   -6.08
-## 11     1    1.8   -0.98   4.58
-## 12     0  -16.9  -24.7   -9.13
-## 13     0  -13.4  -19.4   -7.35
-## 14     0  -18.6  -26.6  -10.5 
-## 15     0    0.56  -0.62   1.74
-## 16     0  -10.2  -15.1   -5.35
-## 17     0  -13.2  -19.1   -7.24
-## 18     0   -3.19  -6.47   0.08
+## 10     0  -12.4  -18.8   -6.07
+## 11     1    1.8   -1.01   4.61
+## 12     0  -16.9  -24.7   -9.12
+## 13     0  -13.4  -19.4   -7.32
+## 14     0  -18.6  -26.6  -10.4 
+## 15     0    0.56  -0.63   1.75
+## 16     0  -10.2  -15.1   -5.33
+## 17     0  -13.2  -19.2   -7.21
+## 18     0   -3.19  -6.5    0.12
 ## 19     0   -1.37  -2.47  -0.28
-## 20     0   -3.48  -6.1   -0.86</code></pre>
+## 20     0   -3.48  -6.13  -0.83</code></pre>
 </div>
 </div>
 <div id="check-output-using-existing-gee-packages" class="section level2">
@@ -1050,43 +1075,46 @@ geeglm(status ~ trt + age + ascites + hepato + spiders + edema,
 k &lt;- 500
 # n &lt;- 500
 
-betas_real &lt;- c(intercept = 0.5,
-                const = -0.5,
-                sin1 = .1,
-                cos1 = 0.2,
-                sin2 = -.4,
-                cos2 = .2)
+# betas_real &lt;- c(intercept = 0.5,
+#                 const = -0.5,
+#                 sin1 = .1,
+#                 cos1 = 0.2,
+#                 sin2 = -.4,
+#                 cos2 = .2)
 
 # betas_real &lt;- c(intercept = 0.2,
 #                 x1 = -0.5,
 #                 x2 = 0.5,
 #                 x3 = 0.2)
 
-data_list &lt;- simulate_functional_outcomes(k, mod_data, betas_real)</code></pre>
+data_list &lt;- simulate_functional_outcomes(k, mod_data_joined, betas_real)</code></pre>
 <pre class="r"><code>system.time(
   ests &lt;- lapply(data_list,
                  function(x) {
-                   fit_cens_fglm(mod_data, 
+                   fit_cens_fglm(mod_data_joined, 
                                  x)
                  }
   )
-)</code></pre>
-<pre class="r"><code>betas_real &lt;- c(intercept = 0.5,
-                const = -0.5,
-                sin1 = .1,
-                cos1 = 0.2,
-                sin2 = -.4,
-                cos2 = .2)
+)
+
+
+#    user  system elapsed 
+# 256.347   1.551 260.192 
+
+# 260.192 / 500 = 0.520384</code></pre>
+<pre class="r"><code># Load fitted model objects when rendering
+# betas_real &lt;- c(intercept = 0.5,
+#                 const = -0.5,
+#                 sin1 = .1,
+#                 cos1 = 0.2,
+#                 sin2 = -.4,
+#                 cos2 = .2)
 ests &lt;- readRDS(&quot;mod_ests.rds&quot;)</code></pre>
 <pre class="r"><code>betas &lt;- lapply(ests, function(x) x$beta)
 beta_frame &lt;- as.data.frame(do.call(cbind, betas)) |&gt; t()
 colnames(beta_frame) &lt;- names(betas_real)
 
-# names(betas_real)
-# beta_frame |&gt; 
-#   summary()
-# betas_real</code></pre>
-<pre class="r"><code>beta_frame |&gt; 
+beta_frame |&gt; 
   as_tibble() |&gt; 
   summarise(across(everything(), ~mean(.x))) |&gt; 
   pivot_longer(everything()) |&gt; 
@@ -1094,61 +1122,138 @@ colnames(beta_frame) &lt;- names(betas_real)
   mutate(
     bias = value - real
   )</code></pre>
-<pre><code>## # A tibble: 6 × 4
+<pre><code>## # A tibble: 9 × 4
 ##   name       value  real    bias
 ##   &lt;chr&gt;      &lt;dbl&gt; &lt;dbl&gt;   &lt;dbl&gt;
-## 1 intercept  2.59    0.5  2.09  
-## 2 const     -0.275  -0.5  0.225 
-## 3 sin1       0.139   0.1  0.0393
-## 4 cos1       0.269   0.2  0.0692
-## 5 sin2      -0.544  -0.4 -0.144 
-## 6 cos2       0.265   0.2  0.0650</code></pre>
+## 1 intercept  2.09    0.2  1.89  
+## 2 x1        -0.755  -0.5 -0.255 
+## 3 x2         0.241   0.2  0.0410
+## 4 x3         0.711   0.5  0.211 
+## 5 const     -0.265  -0.2 -0.0647
+## 6 sin1       0.136   0.1  0.0356
+## 7 cos1       0.264   0.2  0.0640
+## 8 sin2      -0.528  -0.4 -0.128 
+## 9 cos2       0.262   0.2  0.0625</code></pre>
 </div>
 <div id="evaluate-in-sample-accuracy-of-fitted-model" class="section level3">
 <h3>Evaluate in-sample accuracy of fitted model</h3>
 <p>Brier score at baseline, <span class="math inline">\(t_0\)</span> the
 same as prediction horizon.</p>
-<p>Todo: implement Brier</p>
+<p>Todo: implement Brier for alternate horizons</p>
 <pre class="r"><code>sum((mod_results$fitdata$y[, &quot;status&quot;] - 
        mod_results$mu) ^ 2 / 
       mod_results$ghat_t) / nrow(mod_results$fitdata$y)</code></pre>
 <pre><code>## [1] 0.04675728</code></pre>
 </div>
+<div id="evaluate-confidence-intervals-for-beta" class="section level3">
+<h3>Evaluate confidence intervals for <span class="math inline">\(\beta\)</span></h3>
+<pre class="r"><code>ci_coverage_list &lt;- lapply(ests, function(x) confint_fglm(x)) |&gt; 
+  lapply(function(x) {
+    as.numeric(betas_real &gt;= x$lower &amp; 
+                 betas_real &lt;= x$upper)
+  })
+suppressMessages(
+  ci_coverage &lt;- bind_cols(ci_coverage_list) |&gt; 
+    rowMeans()
+)
+
+bind_cols(
+  parm = names(betas_real),
+  coverage = ci_coverage
+)</code></pre>
+<pre><code>## # A tibble: 9 × 2
+##   parm      coverage
+##   &lt;chr&gt;        &lt;dbl&gt;
+## 1 intercept    0    
+## 2 x1           0.06 
+## 3 x2           0.012
+## 4 x3           0.072
+## 5 const        1    
+## 6 sin1         0.702
+## 7 cos1         0.724
+## 8 sin2         0.246
+## 9 cos2         0.576</code></pre>
+</div>
 <div id="determine-dimension-for-functional-decomposition-using-aic" class="section level3">
 <h3>Determine dimension for functional decomposition using AIC</h3>
-<pre class="r"><code># calc_fpreds_for_dim &lt;- function(p,
-#                                 func_data) {
-#   times &lt;- unique(func_data$days_scaled)
-#   func_basis &lt;- create_basis(p, 
-#                            times,
-#                            &quot;fourier&quot;)
-#   
-#   fpreds &lt;- process_functional_data(func_data$ID,
-#                                   func_data$days_scaled,
-#                                   func_data$nEggs,
-#                                   func_basis)
-# }</code></pre>
+<p>Want to ensure we can recover correct coefficients before exploring
+functional decomposition. If we have real outcome data we could check
+this anyway, but unclear to what extent existing results depend on
+outcome simulation.</p>
 </div>
 <div id="determine-sensitivity-to-censoring-level" class="section level3">
 <h3>Determine sensitivity to censoring level</h3>
+<p>Above results are for a 19% censoring rate.</p>
+<pre class="r"><code>lapply(data_list, function(x) summarise(x, mean(cens_status))) |&gt; 
+  unlist() |&gt; 
+  summary()</code></pre>
+<pre><code>##    Min. 1st Qu.  Median    Mean 3rd Qu.    Max. 
+##  0.1507  0.1840  0.1920  0.1929  0.2013  0.2373</code></pre>
+<p>Recreate results for a lower censoring rate by adjusting censoring
+dist scale param. Now average censoring rate is 2%.</p>
+<pre class="r"><code>data_list_lowercens &lt;- simulate_functional_outcomes(k, mod_data_joined, 
+                                                    betas_real,
+                                                    cens_exp_rate = 0.005)
+
+lapply(data_list_lowercens, function(x) summarise(x, mean(cens_status))) |&gt; 
+  unlist() |&gt; 
+  summary()</code></pre>
+<pre><code>##    Min. 1st Qu.  Median    Mean 3rd Qu.    Max. 
+## 0.00800 0.01733 0.02133 0.02162 0.02533 0.03600</code></pre>
+<pre class="r"><code>system.time(
+  ests &lt;- lapply(data_list_lowercens,
+                 function(x) {
+                   fit_cens_fglm(mod_data_joined, 
+                                 x)
+                 }
+  )
+)</code></pre>
+<pre class="r"><code>ests &lt;- readRDS(&quot;mod_ests_lowcens.rds&quot;)</code></pre>
+<pre class="r"><code>betas &lt;- lapply(ests, function(x) x$beta)
+beta_frame &lt;- as.data.frame(do.call(cbind, betas)) |&gt; t()
+colnames(beta_frame) &lt;- names(betas_real)
+
+beta_frame |&gt; 
+  as_tibble() |&gt; 
+  summarise(across(everything(), ~mean(.x))) |&gt; 
+  pivot_longer(everything()) |&gt; 
+  bind_cols(real = betas_real) |&gt; 
+  mutate(
+    bias = value - real
+  )</code></pre>
+<pre><code>## # A tibble: 9 × 4
+##   name       value  real     bias
+##   &lt;chr&gt;      &lt;dbl&gt; &lt;dbl&gt;    &lt;dbl&gt;
+## 1 intercept  2.01    0.2  1.81   
+## 2 x1        -0.693  -0.5 -0.193  
+## 3 x2         0.195   0.2 -0.00493
+## 4 x3         0.706   0.5  0.206  
+## 5 const     -0.262  -0.2 -0.0622 
+## 6 sin1       0.133   0.1  0.0331 
+## 7 cos1       0.263   0.2  0.0632 
+## 8 sin2      -0.522  -0.4 -0.122  
+## 9 cos2       0.255   0.2  0.0548</code></pre>
 </div>
 <div id="determine-sensitivity-to-event-rate" class="section level3">
 <h3>Determine sensitivity to event rate</h3>
+<p>Also want to check after determining whether outcome simulation is an
+issue.</p>
 </div>
-<div id="simulate-binomial-outcomes-for-non-functional-data." class="section level3">
-<h3>Simulate binomial outcomes for non-functional data.</h3>
+</div>
+<div id="simulate-binomial-outcomes-for-non-functional-data." class="section level2">
+<h2>Simulate binomial outcomes for non-functional data.</h2>
 <pre class="r"><code>set.seed(123)
 
 k &lt;- 200
 n &lt;- 500
 
-betas_real &lt;- c(intercept = 2,
+betas_real_nonfunc &lt;- c(intercept = 2,
                 x1 = -5,
                 x2 = 5,
                 x3 = 2)
 
-data &lt;- simulate_binomial_datasets(k, n, betas_real)</code></pre>
-<pre class="r"><code>ests &lt;- lapply(data,
+data_nonfunc &lt;- simulate_binomial_datasets(k, n, betas_real_nonfunc)</code></pre>
+<pre class="r"><code>ests_nonfunc &lt;- lapply(data_nonfunc,
                function(x) {
                  fit_cens_fglm(x |&gt; select(intercept, x1, x2, x3),
                                x |&gt; select(status),
@@ -1156,14 +1261,53 @@ data &lt;- simulate_binomial_datasets(k, n, betas_real)</code></pre>
                                weights = FALSE)
                }
 )</code></pre>
-<pre class="r"><code>betas &lt;- lapply(ests, function(x) x$beta)
+<pre class="r"><code>ests_nonfunc &lt;- readRDS(&quot;mod_ests_nonfunc.rds&quot;)</code></pre>
+<pre class="r"><code>betas &lt;- lapply(ests_nonfunc, function(x) x$beta)
 beta_frame &lt;- as.data.frame(do.call(cbind, betas)) |&gt; t()
-colnames(beta_frame) &lt;- names(betas_real)
+colnames(beta_frame) &lt;- names(betas_real_nonfunc)
+
+# beta_frame |&gt; 
+#   summary()
+# betas_real
 
 beta_frame |&gt; 
-  summary()
-betas_real</code></pre>
-</div>
+  as_tibble() |&gt; 
+  summarise(across(everything(), ~mean(.x))) |&gt; 
+  pivot_longer(everything()) |&gt; 
+  bind_cols(real = betas_real_nonfunc) |&gt; 
+  mutate(
+    bias = value - real
+  )</code></pre>
+<pre><code>## # A tibble: 4 × 4
+##   name      value  real    bias
+##   &lt;chr&gt;     &lt;dbl&gt; &lt;dbl&gt;   &lt;dbl&gt;
+## 1 intercept  2.03     2  0.0294
+## 2 x1        -5.06    -5 -0.0643
+## 3 x2         5.12     5  0.120 
+## 4 x3         2.04     2  0.0363</code></pre>
+<p>Some problem with confidence intervals indicated in nonfunctional
+results.</p>
+<pre class="r"><code>ci_coverage_list &lt;- lapply(ests_nonfunc, function(x) confint_fglm(x)) |&gt; 
+  lapply(function(x) {
+    as.numeric(betas_real_nonfunc &gt;= x$lower &amp; 
+                 betas_real_nonfunc &lt;= x$upper)
+  })
+suppressMessages(
+  ci_coverage &lt;- bind_cols(ci_coverage_list) |&gt; 
+    rowMeans()
+)
+
+bind_cols(
+  parm = names(betas_real_nonfunc),
+  coverage = ci_coverage
+)</code></pre>
+<pre><code>## # A tibble: 4 × 2
+##   parm      coverage
+##   &lt;chr&gt;        &lt;dbl&gt;
+## 1 intercept    0.085
+## 2 x1           0.05 
+## 3 x2           0.01 
+## 4 x3           0.15</code></pre>
 </div>
 
 
