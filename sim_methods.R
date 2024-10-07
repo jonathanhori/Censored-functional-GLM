@@ -62,7 +62,7 @@ sim_surv_outcomes <- function(betas_real, data,
 }
 
 simulate_functional_outcomes <- function(num, data, betas_real,
-                                         shape = 0.5,
+                                         shape = 2,
                                          scale = 1,
                                          cens_exp_rate = 0.05) {
   lapply(1:num, function(i) {

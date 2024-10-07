@@ -126,12 +126,12 @@ fit_cens_fglm <- function(design_matrix,
   y <- as.matrix(outcome_matrix) 
   # y needs "status", "eventtime", "cens_status", "min_time" cols
   
-  missing_rows <- is.na(y[, "eventtime"])
-  X <- X[!missing_rows, ]
-  y <- y[!missing_rows, ]
-  
   # Estimate KM 
   if (weights) {
+    missing_rows <- is.na(y[, "eventtime"])
+    X <- X[!missing_rows, ]
+    y <- y[!missing_rows, ]
+    
     km_est <- prodlim(Hist(eventtime, cens_status) ~ 1, 
                       data = as.data.frame(y))
     weight_obj <- calc_ipc_weights(km_est,
@@ -282,7 +282,7 @@ predict_fglm <- function(object,
 
 confint_fglm <- function(object, 
                          parm = "beta",
-                         # func_basis,
+                         func_basis = NA,
                          level = 0.95) {
   Theta <- object$Theta
   X <- object$fitdata$X
@@ -292,10 +292,9 @@ confint_fglm <- function(object,
   n <- nrow(X)
   
   c_alpha <- (npred + sqrt(2 * npred) * -qnorm((1 - level) / 2)) / n
+  decomp <- eigen(Theta, symmetric = TRUE)
   
   if (parm == "mu") {
-    decomp <- eigen(Theta, symmetric = TRUE)
-    
     muhat <- predict_fglm(object, X)
     gprime <- calc_gprime(muhat)
     
@@ -308,8 +307,6 @@ confint_fglm <- function(object,
     )
   } else if (parm == "eta") {
     # same as for mu, except omitting gprime
-    decomp <- eigen(Theta, symmetric = TRUE)
-    
     etahat <- as.matrix(X) %*% as.vector(object$beta)
     
     epsilon_star_squared <- (X %*% decomp$vectors) ^ 2
@@ -321,6 +318,14 @@ confint_fglm <- function(object,
     )
   } else if (parm == "beta") {
     betahat <- object$beta
+    
+    basis_mat <- cbind(
+      matrix(0, nrow = nrow(func_basis), ncol = npred - ncol(func_basis)),
+      func_basis
+    )
+    
+    omega_star_squared <- (basis_mat %*% decomp$vectors) ^ 2
+    summand <- omega_star_squared %*% diag(1 /decomp$values)
     
     interval <- list(
       "lower" = betahat - sqrt(c_alpha * diag(Theta)),

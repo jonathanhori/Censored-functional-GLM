@@ -148,7 +148,8 @@ head(mod_data)
 $$
 X_1 \sim Bern(0.75) \\
 X_2 \sim Bern(0.1) \\
-X_3 \sim N(0, 1)
+X_3 \sim N(0, 1) \\
+X_4 \sim N(0, 3)
 $$
 
 PROBLEM EXAMPLE
@@ -170,8 +171,8 @@ mod_data <- bind_cols(
   intercept = rep(1, n),
   x1 = x1,
   x2 = x2,
-  x3 = x3,
-  x4 = x4
+  x3 = x3#,
+  # x4 = x4
 ) |> 
   as.data.frame()
 
@@ -201,7 +202,8 @@ pbc |> head()
 
 pbc.outcome <- pbc |> 
   select(id, time, status) |> 
-  rename(status_cr = status) |> 
+  rename(status_cr = status,
+         eventtime = time) |> 
   mutate(status = ifelse(status_cr > 0, 1, 0))
 
 pbc.preds <- pbc |> 
@@ -229,10 +231,10 @@ set.seed(123)
 #                 cos2 = 0.2)
 
 
-betas_real <- c(intercept = 2,
-                x1 = -5,
-                x2 = 2,
-                x3 = 5)
+betas_real <- c(intercept = 0.2,
+                x1 = -0.5,
+                x2 = 0.2,
+                x3 = 0.5)
 
 dat <- as.matrix(mod_data)
 
@@ -266,14 +268,15 @@ surv_outcome %>% summary
 
 Previously:
 
-    - Outcome times sampled from Weibull distribution with shape parameter $\gamma$ and scale parameter $\lambda$.
-    - Censoring times sampled from exponential distribution.
-    - Following https://onlinelibrary.wiley.com/doi/abs/10.1002/sim.2059, https://stats.stackexchange.com/questions/135124/how-to-create-a-toy-survival-time-to-event-data-with-right-censoring/135129#135129
+
+  - Outcome times sampled from Weibull distribution with shape parameter $\gamma$ and scale parameter $\lambda$.
+  - Censoring times sampled from exponential distribution.
+  - Following https://onlinelibrary.wiley.com/doi/abs/10.1002/sim.2059, https://stats.stackexchange.com/questions/135124/how-to-create-a-toy-survival-time-to-event-data-with-right-censoring/135129#135129
     
 Now:
 
-    - Generate survival times from proportional odds model $logit\{F(t|X)\} = \log\Lambda_0(t) + X\beta$. The corresponding survival function is $\frac{1}{1 + \Lambda_0(t)\exp(X\beta)}$
-    - Use Weibull baseline hazard (shape parameter $\nu$ and scale parameter $\lambda$) with inverse cumulative hazard $\Lambda_0^{-1}(x) = (\lambda^{-1}x)^{1/\nu}$. If $U\sim Unif(0, 1)$, we simulate survival times as: 
+  - Generate survival times from proportional odds model $logit\{F(t|X)\} = \log\Lambda_0(t) + X\beta$. The corresponding survival function is $\frac{1}{1 + \Lambda_0(t)\exp(X\beta)}$
+  - Use Weibull baseline hazard (shape parameter $\nu$ and scale parameter $\lambda$) with inverse cumulative hazard $\Lambda_0^{-1}(x) = (\lambda^{-1}x)^{1/\nu}$. If $U = S(t|X) \sim Unif(0, 1)$, we simulate survival times as: 
     
 $$
 T = \left[\lambda^{-1}\frac{1-u}{u}\exp(-X\beta)\right]^{1/\nu}
@@ -300,16 +303,17 @@ set.seed(123)
 
 # as.matrix(mod_data) %*% betas_real
 
-betas_real <- c(intercept = 0.2,
-                x1 = -0.5,
-                x2 = 0.2,
-                x3 = 0.5,
-                x4 = 0.1)
-
+betas_real <- c(intercept = 1.2,
+                x1 = -1.5,
+                x2 = 1.2,
+                x3 = 0.5#,
+                # x4 = 1.1
+                )
+# mod_data
 surv_outcome <- sim_surv_outcomes(betas_real, mod_data, 
                                   shape = 2, 
-                                  scale = 0.05, 
-                                  cens_exp_rate = 0.005,
+                                  scale = 0.01, 
+                                  cens_exp_rate = 0.05,
                                   time_cutoff = 5, 
                                   cens_method = "random")
 
@@ -322,6 +326,14 @@ surv_outcome |>
 summary(surv_outcome)
 
 ```
+
+```{r, eval = F, echo = F}
+surv_outcome |> 
+  arrange(eventtime) |> 
+  ggplot() +
+  geom_histogram(aes(x = eventtime))
+```
+
 
 ```{r, eval = F, echo = F}
 
@@ -342,39 +354,24 @@ curve(1 - pexp(x, rate = 0.05), from=0, to=10, col = 'blue', add = TRUE)
 ```{r}
 set.seed(123)
 
-betas_real <- c(intercept = 0.5,
+betas_real <- c(intercept = 1.5,
                 x1 = -0.5,
-                x2 = 0.2,
+                x2 = 1.2,
                 x3 = 0.5,
-                x4 = 0.1,
+                # x4 = 0.1,
                 const = -0.2,
-                sin1 = 0.1,
+                sin1 = 1.1,
                 cos1 = 0.2,
-                sin2 = -0.4,
+                sin2 = -1.4,
                 cos2 = 0.2)
 
 surv_outcome <- sim_surv_outcomes(betas_real, 
                                   mod_data_joined, 
                                   shape = 2, 
                                   scale = 1, 
-                                  cens_exp_rate = 0.005,
+                                  cens_exp_rate = 0.05,
                                   time_cutoff = 5, 
                                   cens_method = "random")
-
-# shape = 2
-# scale = 0.2
-# u <- runif(n)
-# eta[750]
-# eta <- as.matrix(mod_data_joined) %*% betas_real
-# ((-log((1 - u) / u) - eta) / scale) ^ (1 / shape)
-# # ((-log((1 - u) / u) - eta) / scale) ^ (1 / shape)
-# (-(log((1 - u) / u) + eta) / scale) ^ (1 / shape)
-# 
-# q = ((1 - u[750]) / u[750])
-# (-(-q - eta[750]) / 0.2) ^ (1 / 2)
-# 
-# 
-#   (q / scale * exp(-eta[750])) ^ (1 / shape)
 
 surv_outcome <- surv_outcome |> 
   mutate(min_time = pmin(eventtime, 5))
@@ -428,36 +425,15 @@ bench::mark(
 
 ```
 
-```{r, echo = F, eval = F}
-mod_data |> 
-  summary()
-
-surv_outcome |> 
-  summary()
-
-surv_outcome_binom |> 
-  summary()
-```
-
-
-```{r, echo = F, eval = F}
-as.matrix(surv_outcome)
-as.matrix(surv_outcome_binom)
-as.matrix(surv_outcome[, "status"])
-surv_outcome["status"] <- surv_outcome_binom["status"]
-```
-
 
 ```{r}
-# mod_data
-# surv_outcome
 mod_results <- fit_cens_fglm(
   # mod_data,
   mod_data_joined,
   surv_outcome,
   step = 0.1,
-  # weights = TRUE
   weights = TRUE
+  # weights = FALSE
 )
 
 ```
@@ -568,7 +544,7 @@ For $\beta$.
 
 Instead of $\varepsilon^* = XE$ we use $[I \ P]E$? Below using $[\hat{\beta} \pm \sqrt{c(\alpha)diag(\Theta)}]$, but this shouldn't be right.
 ```{r}
-ci_beta <- confint_fglm(mod_results)
+ci_beta <- confint_fglm(mod_results, func_basis = func_basis)
 
 bind_cols(
   param = rownames(mod_results$beta), 
@@ -670,13 +646,23 @@ geeglm(status ~ trt + age + ascites + hepato + spiders + edema,
 
 ## Simulation
 
+Results are limited to `medfly` functional data. Todo simulate functional and fixed data together with time-to-event data.
+
+We simulate k = 500 outcomes with a fixed input dataset. We vary:
+
+  - Event rate. Adjust scale parameter of weibull dist.
+  - Censoring rate. Adjust scale param of exponential dist.
+  - Functional decomposition dimension. Adjust p.
+  
+  
+We evaluate:
+
+  - 
+  
+
 ### Simulate functional outcomes
 
-
-```{r}
-set.seed(123)
-
-k <- 500
+```{r, eval = F, echo = F}
 # n <- 500
 
 # betas_real <- c(intercept = 0.5,
@@ -690,8 +676,33 @@ k <- 500
 #                 x1 = -0.5,
 #                 x2 = 0.5,
 #                 x3 = 0.2)
+```
 
-data_list <- simulate_functional_outcomes(k, mod_data_joined, betas_real)
+
+```{r}
+set.seed(123)
+
+k <- 500
+
+betas_real <- c(intercept = 1.5,
+                x1 = -0.5,
+                x2 = 1.2,
+                x3 = 0.5,
+                # x4 = 0.1,
+                const = -0.2,
+                sin1 = 1.1,
+                cos1 = 0.2,
+                sin2 = -1.4,
+                cos2 = 0.2)
+
+data_list <- simulate_functional_outcomes(k, 
+                                          mod_data_joined, 
+                                          betas_real,
+                                          shape = 2,
+                                          scale = 1,
+                                          cens_exp_rate = 0.05)
+
+data_list[[1]] |> summary()
 ```
 
 ```{r, eval = F}
@@ -732,18 +743,22 @@ betas <- lapply(ests, function(x) x$beta)
 beta_frame <- as.data.frame(do.call(cbind, betas)) |> t()
 colnames(beta_frame) <- names(betas_real)
 
-beta_frame |> 
+bias_frame <- beta_frame - rep(betas_real, each = nrow(beta_frame))
+
+bias_frame |> 
   as_tibble() |> 
-  summarise(across(everything(), ~mean(.x))) |> 
-  pivot_longer(everything()) |> 
-  bind_cols(real = betas_real) |> 
-  mutate(
-    bias = value - real
-  )
+  pivot_longer(everything(),
+               names_to = "predictor",
+               values_to = "bias") |> 
+  ggplot() +
+  geom_boxplot(aes(x = predictor, y = bias)) 
 
 ```
 
-
+```{r}
+betas_real
+beta_frame[5, ] - betas_real
+```
 
 ### Evaluate in-sample accuracy of fitted model
 
@@ -761,20 +776,43 @@ sum((mod_results$fitdata$y[, "status"] -
 ### Evaluate confidence intervals for $\beta$
 
 ```{r}
-ci_coverage_list <- lapply(ests, function(x) confint_fglm(x)) |> 
+ci_list <- lapply(ests, function(x) {
+  confint_fglm(x, func_basis = func_basis)
+  })
+
+ci_coverage_list <- ci_list |> 
   lapply(function(x) {
     as.numeric(betas_real >= x$lower & 
                  betas_real <= x$upper)
   })
+
+ci_rejection_list <- ci_list |> 
+  lapply(function(x) {
+    as.numeric(0 >= x$lower & 
+                 0 <= x$upper)
+  })
+
 suppressMessages(
   ci_coverage <- bind_cols(ci_coverage_list) |> 
     rowMeans()
 )
 
+
+suppressMessages(
+  ci_rejection <- bind_cols(ci_rejection_list) |> 
+    rowMeans()
+)
+```
+
+
+```{r}
 bind_cols(
   parm = names(betas_real),
-  coverage = ci_coverage
+  coverage = ci_coverage,
+  rejection = ci_rejection
 )
+
+ci_coverage
 
 ```
 
@@ -785,7 +823,7 @@ Want to ensure we can recover correct coefficients before exploring functional d
 
 ### Determine sensitivity to censoring level
 
-Above results are for a 19% censoring rate.
+Above results are for a 14% censoring rate.
 ```{r}
 lapply(data_list, function(x) summarise(x, mean(cens_status))) |> 
   unlist() |> 
@@ -884,10 +922,6 @@ betas <- lapply(ests_nonfunc, function(x) x$beta)
 beta_frame <- as.data.frame(do.call(cbind, betas)) |> t()
 colnames(beta_frame) <- names(betas_real_nonfunc)
 
-# beta_frame |> 
-#   summary()
-# betas_real
-
 beta_frame |> 
   as_tibble() |> 
   summarise(across(everything(), ~mean(.x))) |> 
@@ -900,7 +934,7 @@ beta_frame |>
 
 Some problem with confidence intervals indicated in nonfunctional results.
 
-```{r}
+```{r, eval = F}
 ci_coverage_list <- lapply(ests_nonfunc, function(x) confint_fglm(x)) |> 
   lapply(function(x) {
     as.numeric(betas_real_nonfunc >= x$lower & 
