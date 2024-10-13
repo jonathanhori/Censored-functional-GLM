@@ -26,6 +26,8 @@ library(Matrix)
 library(ggplot2)
 library(simsurv)
 library(geepack)
+library(CalibrationCurves)
+library(ggpubr)
 
 library(survival)
 ```
@@ -61,14 +63,22 @@ head(data_at_t0)
 
 medfly25 <- medfly25 %>% 
   bind_rows(data_at_t0) %>% 
-  arrange(ID, Days) %>% 
-  mutate(days_scaled = Days / 25) %>% 
+  # filter out subjects with no eggs laid
   group_by(ID) |> 
   mutate(
     eggs_laid_by_subject = sum(nEggs)
   ) |> 
   ungroup() |> 
   filter(eggs_laid_by_subject != 0) |> 
+  arrange(ID, Days) %>% 
+  # normalize to have mean 0 for all time periods
+  group_by(Days) |>
+  mutate(
+    avg_traj_t = mean(nEggs),
+    nEggs_cent = nEggs - avg_traj_t
+  ) |>
+  ungroup() |>
+  mutate(days_scaled = Days / 25) %>% 
   as.data.frame() 
 
 head(medfly25)
@@ -78,16 +88,18 @@ head(medfly25)
 
 ```{r}
 medfly25 |> 
-  filter(ID <= 10) |> 
+  filter(ID %in% sample(unique(ID), 10)) |> 
+  # sample_n(size = 10) |>
+  # filter(ID <= 10) |>
   ggplot() + 
   geom_line(aes(x = days_scaled,
-                  y = nEggs, 
+                  y = nEggs_cent, 
                 group = ID), linetype = 2) +
   geom_smooth(aes(x = days_scaled,
-                  y = nEggs)) +
+                  y = nEggs_cent)) +
   labs(x = "Time rescaled",
        y = "Number of eggs",
-       title = "Mean egg laying curve with first 10 medfly egg laying curves")
+       title = "Mean (centered) egg laying curve with first 10 medfly egg laying curves")
 ```
 
 
@@ -110,40 +122,112 @@ Todo: determine approach for eigenfunction estimation.
 
 Evaluate this basis for $t\in[0, 1]$.
 ```{r}
+# func_basis <- create_basis(p, 
+#                            unique(medfly25$days_scaled),
+#                            "fourier")
+
 func_basis <- create_basis(p, 
                            unique(medfly25$days_scaled),
-                           "fourier")
+                           "sin") 
 
 func_basis
+func_basis_sin
 ```
 
 
 ### Compute functional predictors
+
+#### Process medfly data
+TODO: Centralize functional predictors before analysis.
 
 Calculate $\varepsilon_j^{(i)} = \int X_i(t) \rho_j(t) d w(t) = \int X_i(t) \rho_j(t) dt$ using trapezoidal integration.
 
 Todo: function needs to be updated to not use tidyverse syntax for large datasets.
 
 ```{r}
-fpreds <- process_functional_data(medfly25$ID,
+medfly25
+
+fpreds_orig <- process_functional_data(medfly25$ID,
                                   medfly25$days_scaled,
                                   medfly25$nEggs,
                                   func_basis)
 
+fpreds <- process_functional_data(medfly25$ID,
+                                  medfly25$days_scaled,
+                                  medfly25$nEggs_cent,
+                                  func_basis)
+
 fpreds
+fpreds_orig
 ```
 
 Final training data table. Note here we only have functional predictors, but we should join this table to baseline covariates.
 ```{r}
-mod_data <- bind_cols(intercept = rep(1, nrow(fpreds)),
-               fpreds[2: ncol(fpreds)]) |> 
-                 as.data.frame()
-mod_data_functional <- mod_data
+mod_data_functional <- bind_cols(
+  intercept = rep(1, nrow(fpreds)),
+  fpreds[2: ncol(fpreds)]) |> 
+  as.data.frame()
+# mod_data_functional <- mod_data
 
-head(mod_data)
+head(mod_data_functional)
 ```
 
-#### Alternatively, simulate non-functional predictors
+#### Simulate functional predictors
+With $p_0 = 20$, $t = [0, 1]$ spaced 0.05:
+
+1. Simulate $\epsilon_j\sim N(0, 1/j^2), \ j = 1, \dots, p_0$
+2. Create functional basis elements $\rho_j = \sqrt{2}\sin(\pi j t)$
+3. Calculate $X_i(t) = \sum_{j = 1}^{20} \epsilon_j \rho_j(t)$
+4. Determine $\beta_j = [0, 1, 0.5, 0.33, 0, \cdots, 0]$. I.e. $\beta_0 = 1, \beta_j = 1/j, \ 1\leq j\leq 3, \beta_j = 0, \ j > 3$
+5. Calculate $\beta(t) = \sum_{j = 1}^{20} \beta_j \rho_j(t)$
+
+```{r}
+n = 500
+p0 = 20
+
+func_beta_real <- 1 / 1:p0
+func_beta_real[4: p0] <- 0
+
+func_basis_0 <- create_basis(p0, 
+                           unique(fdata$time),
+                           "sin") 
+
+fdata <- simulate_functional_dataset(n,
+                                     p0,
+                                     seq(0, 1, by = 0.05)
+)
+
+fdata |> head()
+
+```
+
+#### Process functional predictors
+
+```{r}
+p = 5
+func_basis <- create_basis(p, 
+                           unique(fdata$time),
+                           "sin") 
+
+fpreds <- process_functional_data(fdata$ID,
+                                  fdata$time,
+                                  fdata$value,
+                                  func_basis)
+
+fpreds
+
+mod_data_functional <- bind_cols(
+  intercept = rep(1, n),
+  fpreds
+)
+
+mod_data_functional |> head()
+
+beta_t <- func_basis_0 %*% func_beta_real
+```
+
+
+#### Simulate non-functional predictors
 
 $$
 X_1 \sim Bern(0.75) \\
@@ -167,7 +251,7 @@ x2 <- rbinom(n, 1, p2)
 x3 <- rnorm(n)
 x4 <- rnorm(n, mean = 0, sd = 3)
 
-mod_data <- bind_cols(
+mod_data_fixed <- bind_cols(
   intercept = rep(1, n),
   x1 = x1,
   x2 = x2,
@@ -176,7 +260,7 @@ mod_data <- bind_cols(
 ) |> 
   as.data.frame()
 
-mod_data_fixed <- mod_data
+# mod_data_fixed <- mod_data
 head(mod_data)
 ```
 
@@ -214,7 +298,7 @@ pbc.preds <- bind_cols(intercept = rep(1, nrow(pbc.preds)),
 ```
 
 
-### Simulate time-to-event outcome for each subject in the data
+### Simulate outcomes
 
 The survival probability will depend on the functional predictors.
 
@@ -229,6 +313,7 @@ set.seed(123)
 #                 cos1 = 0.2,
 #                 sin2 = -0.4,
 #                 cos2 = 0.2)
+
 
 
 betas_real <- c(intercept = 0.2,
@@ -291,7 +376,9 @@ $C_i < T_i \ \& \ C_i\leq t_0$.
 Observe (`status`, `cens_status`, `eventtime`), with eventtime $= min(T_i, C_i)$ 
 
 
+
 ```{r, eval = F, echo = F}
+# Simulate just part of the data
 set.seed(123)
 
 # betas_real <- c(intercept = 0.5,
@@ -354,22 +441,33 @@ curve(1 - pexp(x, rate = 0.05), from=0, to=10, col = 'blue', add = TRUE)
 ```{r}
 set.seed(123)
 
+# betas_real <- c(intercept = 1.5,
+#                 x1 = -0.5,
+#                 x2 = 1.2,
+#                 x3 = 0.5,
+#                 # x4 = 0.1,
+#                 const = -0.2,
+#                 sin1 = 1.1,
+#                 cos1 = 0.2,
+#                 sin2 = -1.4,
+#                 cos2 = 0.2)
+
 betas_real <- c(intercept = 1.5,
                 x1 = -0.5,
                 x2 = 1.2,
                 x3 = 0.5,
                 # x4 = 0.1,
-                const = -0.2,
-                sin1 = 1.1,
-                cos1 = 0.2,
-                sin2 = -1.4,
-                cos2 = 0.2)
+                sin1 = -0.2,
+                sin2 = 1.1,
+                sin3 = 0.2,
+                sin4 = -1.4,
+                sin5 = 0.2)
 
 surv_outcome <- sim_surv_outcomes(betas_real, 
                                   mod_data_joined, 
                                   shape = 2, 
-                                  scale = 1, 
-                                  cens_exp_rate = 0.05,
+                                  scale = 0.5, 
+                                  cens_exp_rate = 0.01,
                                   time_cutoff = 5, 
                                   cens_method = "random")
 
@@ -454,21 +552,7 @@ bind_cols(
 ```
 
 
-PBC data. Estimates match `geeglm`.
-```{r}
-full_rows <- complete.cases(pbc.preds)
 
-mod_results.pbc <- fit_cens_fglm(
-  pbc.preds[full_rows, ], 
-  pbc.outcome[full_rows, ],
-  step = 0.1,
-  # weights = TRUE
-  weights = FALSE
-)
-
-rownames(mod_results.pbc$beta) <- colnames(pbc.preds)
-mod_results.pbc$beta
-```
 
 
 #### PROBLEM EXAMPLE
@@ -542,7 +626,11 @@ Results derived in terms of eigenvectors $E = [e_{-L}, \cdots, e_p]$.
 
 For $\beta$. 
 
-Instead of $\varepsilon^* = XE$ we use $[I \ P]E$? Below using $[\hat{\beta} \pm \sqrt{c(\alpha)diag(\Theta)}]$, but this shouldn't be right.
+For CI for $\beta_{L+1}, \cdots, \beta_p$, instead of $\varepsilon^* = XE$ we use $[O \ P]E$. 
+
+
+
+Use diagonals of $\Theta$ for CI 
 ```{r}
 ci_beta <- confint_fglm(mod_results, func_basis = func_basis)
 
@@ -581,8 +669,27 @@ bind_cols(
   head(20)
 ```
 
-## Check output using existing GEE packages
+### Plot calibration curves
 
+```{r}
+val.prob.ci.2(p = predict_fglm(mod_results, mod_results$fitdata$X), 
+              y = as.vector(surv_outcome[, "status"])$status)
+```
+
+### Evaluate in-sample accuracy of fitted model
+
+Brier score at baseline, $t_0$ the same as prediction horizon.
+
+Todo: implement Brier for alternate horizons
+```{r}
+sum((mod_results$fitdata$y[, "status"] - 
+       mod_results$mu) ^ 2 / 
+      mod_results$ghat_t) / nrow(mod_results$fitdata$y)
+
+```
+
+
+## Check output using existing GEE packages
 
 ```{r, echo = F, eval = F}
 # Check binomial oucomes using `geeglm`.
@@ -619,6 +726,25 @@ geeglm(status ~ x1 + x2 + x3 + const + sin1 + cos1 + sin2 + cos2,
        id = id)
 ```
 
+
+## Check output using PBC data
+
+PBC data. Estimates match `geeglm`.
+```{r}
+full_rows <- complete.cases(pbc.preds)
+
+mod_results.pbc <- fit_cens_fglm(
+  pbc.preds[full_rows, ], 
+  pbc.outcome[full_rows, ],
+  step = 0.1,
+  # weights = TRUE
+  weights = FALSE
+)
+
+rownames(mod_results.pbc$beta) <- colnames(pbc.preds)
+mod_results.pbc$beta
+```
+
 For pbc data without weights
 ```{r}
 # pbc.preds
@@ -646,18 +772,21 @@ geeglm(status ~ trt + age + ascites + hepato + spiders + edema,
 
 ## Simulation
 
-Results are limited to `medfly` functional data. Todo simulate functional and fixed data together with time-to-event data.
+Results are limited to `medfly` functional data. In below results, we simulate fixed predictors once and generate new outcomes. 
 
-We simulate k = 500 outcomes with a fixed input dataset. We vary:
+Todo: simulate functional and fixed data together with time-to-event data. Follow Müller simulation study for generation of X(t).
 
-  - Event rate. Adjust scale parameter of weibull dist.
-  - Censoring rate. Adjust scale param of exponential dist.
+We simulate k = 200 outcomes with a fixed input dataset. We vary:
+
+  - Event rate. Adjust scale parameter of weibull dist. Keep the shape parameter fixed at $\nu = 2$.
+  <!-- - Censoring rate. Adjust scale param of exponential dist. -->
   - Functional decomposition dimension. Adjust p.
   
   
 We evaluate:
 
-  - 
+  - Bias in $\beta$
+  - Discrimination and calibration in predictions $\hat{\mu}$
   
 
 ### Simulate functional outcomes
@@ -682,7 +811,7 @@ We evaluate:
 ```{r}
 set.seed(123)
 
-k <- 500
+k <- 200
 
 betas_real <- c(intercept = 1.5,
                 x1 = -0.5,
@@ -695,27 +824,70 @@ betas_real <- c(intercept = 1.5,
                 sin2 = -1.4,
                 cos2 = 0.2)
 
+expand.grid(
+  
+)
+
+scales = c(0.05, 0.5, 1, 3)
+
+data_lists <- lapply(
+  scales,
+  function(x) {
+    simulate_functional_outcomes(k, 
+                                 mod_data_joined, 
+                                 betas_real,
+                                 shape = 2,
+                                 scale = x,
+                                 cens_exp_rate = 0.05)}
+)
+
 data_list <- simulate_functional_outcomes(k, 
                                           mod_data_joined, 
                                           betas_real,
                                           shape = 2,
-                                          scale = 1,
+                                          scale = 3,
                                           cens_exp_rate = 0.05)
 
-data_list[[1]] |> summary()
+data_lists[[2]][[1]] |> 
+  summary()
+
+for (i in 1:4) {
+  print(scales[i])
+  lapply(data_lists[[i]], 
+         function(x) summarise(x, mean(status))) |> 
+    unlist() |> 
+    summary() |> 
+    print()
+}
+
+
 ```
 
 ```{r, eval = F}
 
+est_list = list()
 system.time(
-  ests <- lapply(data_list,
-                 function(x) {
-                   fit_cens_fglm(mod_data_joined, 
-                                 x)
-                 }
-  )
+  for (i in 1:4) {
+    ests <- lapply(data_lists[[i]],
+                   function(x) {
+                     fit_cens_fglm(mod_data_joined, 
+                                   x)
+                   }
+    )
+    est_list <- c(est_list, ests)
+  }
+  # ests <- lapply(data_list,
+  #                function(x) {
+  #                  fit_cens_fglm(mod_data_joined, 
+  #                                x)
+  #                }
+  # names(est_list) <- scales
 )
 
+length(est_list)
+
+est_list <- est_list_split # <- split(est_list, rep(1:4, each = 200))
+names(est_list) = scales
 
 #    user  system elapsed 
 # 256.347   1.551 260.192 
@@ -725,20 +897,57 @@ system.time(
 
 
 ```{r}
-# Load fitted model objects when rendering
-# betas_real <- c(intercept = 0.5,
-#                 const = -0.5,
-#                 sin1 = .1,
-#                 cos1 = 0.2,
-#                 sin2 = -.4,
-#                 cos2 = .2)
-ests <- readRDS("mod_ests.rds")
+# ests <- readRDS("mod_ests.rds")
+est_list <- readRDS("mod_ests_list.rds")
 
 ```
 
+### Plot bias
+
+We continue to see problems in estimation of the intercept term. Unclear if this
+is due to the use of already-available functional data implying some impact on reference log-odds, or because of continuing issues in outcome simulation. This 
+issue becomes more pronounced with higher values of the Weibull scale parameter and higher event rates.
+
+Todo: facet by censoring rate.
+
+```{r, echo = F}
+bias_frame_collected <- data.frame()
+for (i in 1:4) {
+  ests <- est_list[[i]]
+  
+  betas <- lapply(ests, function(x) x$beta)
+  beta_frame <- as.data.frame(do.call(cbind, betas)) |> t()
+  colnames(beta_frame) <- names(betas_real)
+  
+  bias_frame <- beta_frame - rep(betas_real, each = nrow(beta_frame))
+  
+  bias_frame <- bias_frame |> 
+    as_tibble() |> 
+    pivot_longer(everything(),
+                 names_to = "predictor",
+                 values_to = "bias") |> 
+    mutate(scale = scales[i])
+  
+  bias_frame_collected <- bind_rows(bias_frame_collected, bias_frame)
+  
+}
+
+bias_frame_collected |> 
+  mutate(
+    predictor = factor(predictor, levels = names(betas_real))
+  ) |> 
+  arrange(match(predictor, names(betas_real))) |> 
+  ggplot() +
+  geom_boxplot(aes(x = predictor, y = bias)) +
+  scale_x_discrete(guide = guide_axis(angle = 45)) +
+  facet_grid(cols = vars(scale)) +
+  labs(
+    title = "Bias with varying scale parameters"
+  )
+```
 
 
-```{r}
+```{r, eval = F, echo = F}
 betas <- lapply(ests, function(x) x$beta)
 beta_frame <- as.data.frame(do.call(cbind, betas)) |> t()
 colnames(beta_frame) <- names(betas_real)
@@ -755,73 +964,154 @@ bias_frame |>
 
 ```
 
-```{r}
-betas_real
-beta_frame[5, ] - betas_real
-```
-
-### Evaluate in-sample accuracy of fitted model
-
-Brier score at baseline, $t_0$ the same as prediction horizon.
-
-Todo: implement Brier for alternate horizons
-```{r}
-sum((mod_results$fitdata$y[, "status"] - 
-       mod_results$mu) ^ 2 / 
-      mod_results$ghat_t) / nrow(mod_results$fitdata$y)
-
-```
 
 
 ### Evaluate confidence intervals for $\beta$
 
-```{r}
-ci_list <- lapply(ests, function(x) {
-  confint_fglm(x, func_basis = func_basis)
+Error in below, using $[O \ P]E$ for all coefficients. Possibly need to recalculate for scalar covariates using diagonals of $\Theta$.
+
+Need to recalculate $\hat{\beta}(t)$ using $\hat{\beta}_{1, \cdots, p}$ and 
+$\rho_{0, \cdots, p}$
+
+```{r, echo = F}
+
+ci_lists <- list()
+for (i in 1:4) {
+  # Confidence intervals
+  ci_list <- lapply(ests, function(x) {
+    confint_fglm(x, func_basis = func_basis)
   })
+  
+  # Coverage probabilities
+  ci_coverage_list <- ci_list |> 
+    lapply(function(x) {
+      as.numeric(betas_real >= x$lower & 
+                   betas_real <= x$upper)
+    })
+  suppressMessages(
+    ci_coverage <- bind_cols(ci_coverage_list) |> 
+      rowMeans()
+  )
+  
+  # Rejection probabilities
+  ci_rejection_list <- ci_list |> 
+    lapply(function(x) {
+      as.numeric(0 >= x$lower & 
+                   0 <= x$upper)
+    })
+  suppressMessages(
+    ci_rejection <- bind_cols(ci_rejection_list) |> 
+      rowMeans()
+  )
+  
+  # width
+  ci_width_list <- ci_list |> 
+    lapply(function(x) {
+      as.numeric(x$upper - x$lower)
+    })
+  suppressMessages(
+    ci_width <- bind_cols(ci_width_list)
+  )
+  
+  # Combine
+  ci_lists[[i]] = list(
+    ci = ci_list,
+    coverage = ci_coverage,
+    rejection = ci_rejection,
+    width = ci_width
+  )
+}
 
-ci_coverage_list <- ci_list |> 
-  lapply(function(x) {
-    as.numeric(betas_real >= x$lower & 
-                 betas_real <= x$upper)
-  })
-
-ci_rejection_list <- ci_list |> 
-  lapply(function(x) {
-    as.numeric(0 >= x$lower & 
-                 0 <= x$upper)
-  })
-
-suppressMessages(
-  ci_coverage <- bind_cols(ci_coverage_list) |> 
-    rowMeans()
-)
-
-
-suppressMessages(
-  ci_rejection <- bind_cols(ci_rejection_list) |> 
-    rowMeans()
-)
+names(ci_lists) = scales
 ```
 
+Todo: expression for CI is simultaneous, check simultaneous coverage.
 
-```{r}
+```{r, echo = F}
+
+
+# data.frame(lapply(ci_lists, function(x) x$coverage))
+# lapply(ci_lists, function(x) x$rejection)
+
 bind_cols(
   parm = names(betas_real),
-  coverage = ci_coverage,
-  rejection = ci_rejection
+  coverage = ci_lists[[1]]$coverage,
+  non_rejection = 1 - ci_lists[[1]]$rejection
 )
-
-ci_coverage
 
 ```
 
+The CI width for the functional predictor corresponding to a constant basis element
+is much larger than the rest.
 
-### Determine dimension for functional decomposition using AIC
+```{r, echo = F}
+
+width_frame = data.frame()
+for (i in 1:4) {
+  width_frame <- bind_rows(width_frame, 
+            ci_width |> 
+              mutate(predictor = names(betas_real)) |> 
+              pivot_longer(-predictor, names_to = "sample", values_to = "width") |> 
+              mutate(scale = scales[i])
+  )
+}
+width_frame |> 
+  mutate(
+    predictor = factor(predictor, levels = names(betas_real))
+  ) |> 
+  ggplot() +
+  geom_boxplot(aes(x = predictor, y = width)) + 
+  scale_x_discrete(guide = guide_axis(angle = 45)) +
+  facet_grid(cols = vars(scale)) +
+  labs(
+    title = "Confidence interval width with varying scale parameters"
+  )
+```
+
+### Plot calibration
+
+Calibration of one model per scale value.
+
+Overall good calibration, slightly overpredicting risk. The majority of predictions are very close to either 0 or 1.
+
+```{r, echo = F}
+cal_pred_frame <- data.frame()
+for (i in 1:4) {
+  est <- est_list[[i]][[1]]
+  preds <- predict_fglm(est, est$fitdata$X)
+    # mutate(scale = scales[i]) |> 
+  pred_cols <- bind_cols(
+      preds = preds,
+      scale = rep(scales[i], times = nrow(est$fitdata$X)),
+      status = as.vector(est$fitdata$y[, "status"])
+      )
+  cal_pred_frame <- bind_rows(
+    cal_pred_frame,
+    pred_cols
+  )
+}
+
+
+plots <- lapply(scales, 
+                function(x) {
+                  dat <- cal_pred_frame |> 
+                    filter(scale == x)
+                  valProbggplot(p = dat$preds, 
+              y = dat$status)$ggPlot
+                }
+)
+
+ggarrange(plots[[1]], plots[[2]], plots[[3]], plots[[4]],
+          ncol = 2, nrow = 2)
+```
+
+
+
+### TODO: Determine dimension for functional decomposition using AIC
 
 Want to ensure we can recover correct coefficients before exploring functional decomposition. If we have real outcome data we could check this anyway, but unclear to what extent existing results depend on outcome simulation. 
 
-### Determine sensitivity to censoring level
+### TODO: Determine sensitivity to censoring level
 
 Above results are for a 14% censoring rate.
 ```{r}
@@ -879,14 +1169,26 @@ beta_frame |>
 
 
 
-### Determine sensitivity to event rate
+### TODO: Determine sensitivity to event rate
 
 Also want to check after determining whether outcome simulation is an issue.
 
-## Simulate binomial outcomes for non-functional data.
+
+## TODO: Evaluate dynamic prediction performance by landmarking
+
+Need to recalculate outcomes at each landmark time. 
 
 
-```{r}
+### TODO: Evaluate in-sample accuracy of fitted model
+
+
+
+## Binomial outcomes {.hidden}
+
+Simulate binomial outcomes for non-functional data. For debugging.
+
+
+```{r, eval = F, echo = F}
 set.seed(123)
 
 k <- 200
@@ -901,7 +1203,7 @@ data_nonfunc <- simulate_binomial_datasets(k, n, betas_real_nonfunc)
 ```
 
 
-```{r, eval = F}
+```{r, eval = F, echo = F}
 ests_nonfunc <- lapply(data_nonfunc,
                function(x) {
                  fit_cens_fglm(x |> select(intercept, x1, x2, x3),
@@ -912,12 +1214,12 @@ ests_nonfunc <- lapply(data_nonfunc,
 )
 ```
 
-```{r}
+```{r, eval = F, echo = F}
 ests_nonfunc <- readRDS("mod_ests_nonfunc.rds")
 ```
 
 
-```{r}
+```{r, eval = F, echo = F}
 betas <- lapply(ests_nonfunc, function(x) x$beta)
 beta_frame <- as.data.frame(do.call(cbind, betas)) |> t()
 colnames(beta_frame) <- names(betas_real_nonfunc)
@@ -932,9 +1234,8 @@ beta_frame |>
   )
 ```
 
-Some problem with confidence intervals indicated in nonfunctional results.
 
-```{r, eval = F}
+```{r, eval = F, echo = F}
 ci_coverage_list <- lapply(ests_nonfunc, function(x) confint_fglm(x)) |> 
   lapply(function(x) {
     as.numeric(betas_real_nonfunc >= x$lower & 

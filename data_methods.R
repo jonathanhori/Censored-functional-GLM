@@ -3,6 +3,15 @@
 create_basis <- function(dim, times, type) {
   if (type == "fourier") {
     func_basis <- fourier(times, nbasis = dim)
+  } else if (type == "sin") {
+    suppressMessages(
+      func_basis <- lapply(1:dim,
+                           function(j) sqrt(2) * sin(pi * j * times)) |> 
+        bind_cols() 
+    )
+    names(func_basis) <- paste0("sin", 1:dim)
+    func_basis <- func_basis |> 
+      as.matrix() 
   }
   return(func_basis)
 }
@@ -38,7 +47,7 @@ process_functional_data <- function(ids,
                               unlist()
                           }
   ) %>% 
-    bind_cols(unique(ids), .) 
+    bind_cols(unique(ids), .)
   
   names(functional_preds) <- c("id", colnames(basis))
   

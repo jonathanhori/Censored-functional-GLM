@@ -76,6 +76,35 @@ simulate_functional_outcomes <- function(num, data, betas_real,
   })
 }
 
+
+simulate_functional_dataset <- function(n, dim, times) {
+  fbasis <- create_basis(dim, 
+                         times,
+                         "sin") 
+  suppressMessages(
+    epsilon_j <- lapply(
+      1:dim,
+      function(j) rnorm(n, mean = 0, sd = 1 / j^2)
+    ) |> 
+      bind_cols() |> 
+      t() |> 
+      as.data.frame()
+  )
+  
+  X_i <- fbasis %*% as.matrix(epsilon_j) |> 
+    t() |> 
+    as.data.frame()
+  names(X_i) <- paste0(times)
+  
+  X_i <- X_i |> 
+    rownames_to_column("ID") |> 
+    pivot_longer(-ID, names_to = "time", values_to = "value") |> 
+    mutate(time = as.numeric(time))
+  
+  return(X_i)
+  
+}
+
 ################################################################################
 simulate_binomial_dataset <- function(n, betas_real) {
   p1 <- 0.75
