@@ -319,17 +319,23 @@ confint_fglm <- function(object,
   } else if (parm == "beta") {
     betahat <- object$beta
     
+    nfunc <- ncol(func_basis)
+    nparm <- length(object$beta)
+    
     basis_mat <- cbind(
       matrix(0, nrow = nrow(func_basis), ncol = npred - ncol(func_basis)),
       func_basis
     )
     
+    beta_t_hat <- func_basis %*% object$beta[(nparm - nfunc + 1):nparm]
+    
+    
     omega_star_squared <- (basis_mat %*% decomp$vectors) ^ 2
     summand <- omega_star_squared %*% diag(1 /decomp$values)
     
     interval <- list(
-      "lower" = betahat - sqrt(c_alpha * diag(Theta)),
-      "upper" =  betahat + sqrt(c_alpha * diag(Theta))
+      "lower" = beta_t_hat - sqrt(c_alpha * diag(Theta)),
+      "upper" =  beta_t_hat + sqrt(c_alpha * diag(Theta))
     )
   }
   

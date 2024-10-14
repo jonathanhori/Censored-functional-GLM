@@ -1,0 +1,312 @@
+---
+title: "Functional GLMs for Time-to-event Data"
+author: "Jonathan Hori"
+date: "2024-09-05"
+output: 
+  html_document:
+    toc: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+
+```{r message=FALSE}
+library(fda)
+library(fdapace)
+library(pracma)
+library(prodlim)
+library(tidyverse)
+library(Matrix)
+```
+
+
+```{r}
+library(ggplot2)
+library(simsurv)
+library(geepack)
+library(CalibrationCurves)
+library(ggpubr)
+
+library(survival)
+```
+
+
+```{r}
+source("./model_methods.R")
+source("./data_methods.R")
+source("./sim_methods.R")
+```
+
+```{r}
+set.seed(123)
+```
+
+## Simulate data as in Müller
+With $p_0 = 20$, $t = [0, 1]$ spaced 0.05:
+
+1. Simulate $\epsilon_j\sim N(0, 1/j^2), \ j = 1, \dots, p_0$
+2. Create functional basis elements $\rho_j = \sqrt{2}\sin(\pi j t)$
+3. Calculate $X_i(t) = \sum_{j = 1}^{20} \epsilon_j \rho_j(t)$
+4. Determine $\beta_j = [0, 1, 0.5, 0.33, 0, \cdots, 0]$. I.e. $\beta_0 = 1, \beta_j = 1/j, \ 1\leq j\leq 3, \beta_j = 0, \ j > 3$
+5. Calculate $\beta(t) = \sum_{j = 1}^{20} \beta_j \rho_j(t)$
+
+```{r}
+set.seed(123)
+
+n = 500
+p0 = 20
+times <- seq(0, 1, by = 0.05)
+
+# Beta
+func_beta_real <- 1 / 1:p0
+func_beta_real[4: p0] <- 0
+beta_0 <- 1
+
+func_beta_real
+
+# Basis elements
+func_basis_0 <- create_basis(p0, 
+                           times,
+                           "sin") 
+
+func_basis_0
+
+beta_t <- func_basis_0 %*% func_beta_real
+beta_t
+
+# Functional data
+fdata <- simulate_functional_dataset(n,
+                                     p0,
+                                     times,
+                                     func_basis_0
+)
+
+fdata$X |> head()
+
+fdata$epsilon |> head()
+
+# Generate outcomes
+dat <- as.matrix(fdata$epsilon)
+eta <- beta_0 + dat %*% func_beta_real
+prob <- calc_mu(eta)
+binom_outcome <- rbinom(nrow(dat), 1, prob)
+binom_outcome <- data.frame(status = binom_outcome)
+
+binom_outcome |> head()
+
+# Final data for analysis
+sim_data <- fdata$X |> 
+  pivot_wider(names_from = time, values_from = value) |> 
+  bind_cols(binom_outcome) |> 
+  pivot_longer(cols = -c(ID, status),
+               names_to = "time",
+               values_to = "value") |> 
+  mutate(time = as.numeric(time))
+
+```
+
+```{r}
+beta_t_frame <- as.data.frame(beta_t) |> 
+  mutate(time = unique(sim_data$time)) |> 
+  print()
+```
+
+
+```{r}
+sim_data |> 
+# medfly25 |> 
+  filter(ID %in% sample(unique(ID), 10)) |> 
+  # group_by(ID, status) |> 
+  # sample_n(size = 10) |>
+  # filter(ID <= 10) |>
+  ggplot() + 
+  geom_line(aes(x = time,
+                  y = value, 
+                group = ID,
+                colour = status
+                ), linetype = 2) +
+  geom_smooth(aes(x = time,
+                  y = value)) +
+  geom_line(aes(x = time, y = V1),
+            data = beta_t_frame,
+            color = "red") +
+  labs(x = "Time",
+       y = "Value",
+       title = "Functional data simulated from Müller approach")
+```
+
+
+## Data processing for analysis
+
+**Determine values of orthonormal basis for $L^2(dw)$**
+
+With $p = 5$, we have the fourier basis $\{1, \sqrt{2}\sin(2\pi t), \sqrt{2}\cos(2\pi t), \sqrt{2}\sin(2\pi 2t), \sqrt{2}\cos(2\pi 2t)\}$. The function `fda::fourier` by default creates an odd number of basis functions.
+
+Todo: determine approach for eigenfunction estimation. 
+- Using subsample? If computation is too intensive.
+- Censoring not necessary to account for, since functional data all measured prior to landmarking. But interest in a landmark time moving closer to censoring time?
+- Bspline as eigenfunction estimator.
+- Compared to Bspline as smoothing $X(t)$.
+
+Evaluate this basis for $t\in[0, 1]$.
+
+
+### Compute functional predictors
+
+Calculate $\varepsilon_j^{(i)} = \int X_i(t) \rho_j(t) d w(t) = \int X_i(t) \rho_j(t) dt$ using trapezoidal integration.
+
+Todo: function needs to be updated to not use tidyverse syntax for large datasets.
+
+```{r}
+p = 10
+
+# Choose dataset
+data <- fdata$X
+
+func_basis <- create_basis(p, 
+                           unique(data$time),
+                           "sin") 
+fpreds <- process_functional_data(data$ID,
+                                  data$time,
+                                  data$value,
+                                  func_basis)
+
+mod_data_functional <- bind_cols(
+  status = binom_outcome,
+  intercept = rep(1, nrow(fpreds)),
+  fpreds |> select(-id)
+)
+
+mod_data_functional |> head()
+
+```
+
+
+
+## Model fitting
+
+### Estimate $\beta$ coefficients
+
+
+```{r}
+
+# Fit Müller model
+mod_results <- fit_cens_fglm(
+  mod_data_functional |> select(-status),
+  mod_data_functional |> select(status),
+  step = 0.1,
+  weights = FALSE
+)
+
+print(paste0("# Iterations: ", mod_results$n_iter, 
+             ", AIC: ", mod_results$aic))
+# mod_results$beta
+bind_cols(
+  param = rownames(mod_results$beta),
+  beta_hat = mod_results$beta,
+  # beta_real = betas_real
+  beta_real = c(beta_0, func_beta_real[1:p])
+  ) |> 
+  mutate(bias = beta_hat - beta_real,
+         bias_over_betareal = bias / beta_real)
+
+```
+
+
+Inconsistency in Müller with inclusion of $\hat\beta_0$ in calculation of $\beta(t)$ or not. Not included in simulation, but included in calculation of $p$ and on page 9.
+
+Müller
+```{r}
+data.frame(
+  beta_t_frame,
+  # beta_t_hat = cbind(intercept = rep(1, nrow(func_basis)), func_basis) %*% mod_results$beta
+  beta_t_hat = func_basis %*% mod_results$beta[2:length(mod_results$beta)]
+  ) |>
+  ggplot() +
+  geom_line(aes(x = time,
+                y = V1), color = "red") +
+  geom_line(aes(x = time,
+                y = beta_t_hat), color = "blue")
+
+```
+
+
+
+
+
+## Evaluate for values of p
+
+```{r}
+# Process functional predictors given p
+data <- fdata$X
+mod_data_forp <- lapply(
+  1:20,
+  function(p) {
+    func_basis <- create_basis(p, 
+                               unique(data$time),
+                               "sin") 
+    fpreds <- process_functional_data(data$ID,
+                                      data$time,
+                                      data$value,
+                                      func_basis)
+    mod_data_functional <- bind_cols(
+      status = binom_outcome,
+      intercept = rep(1, nrow(fpreds)),
+      fpreds |> select(-id)
+    )
+  }
+)
+
+# Fit model
+mod_fits <- lapply(
+  1:20,
+  function(p) {
+    mod_results <- fit_cens_fglm(
+      mod_data_forp[[p]] |> select(-status),
+      mod_data_forp[[p]] |> select(status),
+      step = 0.1,
+      weights = FALSE
+    )
+  }
+)
+
+
+# Gather AICs
+bind_cols(
+  p = 1:20,
+  aic = lapply(mod_fits,
+       function(x) x$aic) |> unlist()
+) |> 
+  ggplot() +
+  geom_line(aes(x = p, y = aic)) +
+  labs(title = "AIC for fitted model given functional dimension")
+```
+
+```{r}
+lapply(1:20,
+       function(p) {
+         func_basis <- create_basis(p, 
+                               unique(data$days_scaled),
+                               "sin") 
+         # func_basis_10 <- create_basis(10, 
+         #                   unique(data$days_scaled),
+         #                   "sin") 
+         bind_cols(
+           p = p,
+           time = unique(data$days_scaled),
+           beta_t = func_basis %*% mod_fits[[p]]$beta[2:length(mod_fits[[p]]$beta)],
+           beta_t_real = func_basis_0 %*% func_beta_real[2:length(func_beta_real)]
+           )
+       }
+) |> 
+  bind_rows() |> 
+  ggplot() +
+  geom_line(aes(x = time,
+                y = beta_t_real), color = "red") +
+  geom_line(aes(x = time, 
+                y = beta_t), color = "blue") +
+  facet_grid(cols = vars(p))
+```
+

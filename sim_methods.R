@@ -77,10 +77,7 @@ simulate_functional_outcomes <- function(num, data, betas_real,
 }
 
 
-simulate_functional_dataset <- function(n, dim, times) {
-  fbasis <- create_basis(dim, 
-                         times,
-                         "sin") 
+simulate_functional_dataset <- function(n, dim, times, fbasis) {
   suppressMessages(
     epsilon_j <- lapply(
       1:dim,
@@ -91,17 +88,21 @@ simulate_functional_dataset <- function(n, dim, times) {
       as.data.frame()
   )
   
-  X_i <- fbasis %*% as.matrix(epsilon_j) |> 
+  X_t <- fbasis %*% as.matrix(epsilon_j) |> 
     t() |> 
     as.data.frame()
-  names(X_i) <- paste0(times)
+  names(X_t) <- paste0(times)
   
-  X_i <- X_i |> 
+  X_t <- X_t |> 
     rownames_to_column("ID") |> 
     pivot_longer(-ID, names_to = "time", values_to = "value") |> 
     mutate(time = as.numeric(time))
   
-  return(X_i)
+  return(list(
+    "X" = X_t,
+    "epsilon" = epsilon_j |> t()
+    )
+  )
   
 }
 
