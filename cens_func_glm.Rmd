@@ -424,6 +424,7 @@ surv_outcome %>% summary
 ```
 
 
+
 #### Simulate time-to-event outcomes. 
 
 Previously:
@@ -465,14 +466,29 @@ set.seed(123)
 
 # as.matrix(mod_data) %*% betas_real
 
-betas_real <- c(intercept = 1.2,
-                x1 = -1.5,
-                x2 = 1.2,
-                x3 = 0.5#,
-                # x4 = 1.1
-                )
+func_beta_real <- c(intercept = 0.5,
+                    x1 = -0.5,
+                    x2 = 0.2,
+                    x3 = 0.5,
+                    sin1 = -0.2,
+                    sin2 = 0.1,
+                    sin3 = 0.2,
+                    sin4 = -0.4,
+                    sin5 = 0.2,
+                    sin6 = 0.1,
+                    sin7 = 0.2,
+                    sin8 = -0.4,
+                    sin9 = 0.2,
+                    sin10 = 0.2)
+
+# betas_real <- c(intercept = 1.2,
+#                 x1 = -1.5,
+#                 x2 = 1.2,
+#                 x3 = 0.5#,
+#                 # x4 = 1.1
+#                 )
 # mod_data
-surv_outcome <- sim_surv_outcomes(betas_real, mod_data, 
+surv_outcome <- sim_surv_outcomes(func_beta_real, mod_data_joined, 
                                   shape = 2, 
                                   scale = 0.01, 
                                   cens_exp_rate = 0.05,
@@ -597,7 +613,8 @@ bind_cols(
 mod_results <- fit_cens_fglm(
   # mod_data_functional,
   mod_data_joined,
-  surv_outcome_binom,
+  surv_outcome,
+  # surv_outcome_binom,
   step = 0.1,
   weights = FALSE
 )

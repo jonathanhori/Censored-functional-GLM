@@ -30,24 +30,26 @@ process_functional_data <- function(ids,
                          values = fdata_vals) %>% 
     pivot_wider(names_from = time_scaled,
                 values_from = values) 
+  suppressMessages(
+    functional_preds <- map(colnames(basis),
+                            function(x) {
+                              working_data <- data_wide[, 2:ncol(data_wide)] * 
+                                basis[, x]
+                              bind_cols("id" = unique(ids), working_data) %>% 
+                                pivot_longer(cols = -id,
+                                             names_to = "time_scaled",
+                                             values_to = x) %>% 
+                                mutate(time_scaled = as.numeric(time_scaled)) %>% 
+                                group_by(id) %>% 
+                                # print() %>% 
+                                group_map(., 
+                                          ~ trapz(.x$time_scaled, pull(.x, x))) %>% 
+                                unlist()
+                            }
+    ) %>% 
+      bind_cols(unique(ids), .)
+  )
   
-  functional_preds <- map(colnames(basis),
-                          function(x) {
-                            working_data <- data_wide[, 2:ncol(data_wide)] * 
-                              basis[, x]
-                            bind_cols("id" = unique(ids), working_data) %>% 
-                              pivot_longer(cols = -id,
-                                           names_to = "time_scaled",
-                                           values_to = x) %>% 
-                              mutate(time_scaled = as.numeric(time_scaled)) %>% 
-                              group_by(id) %>% 
-                              # print() %>% 
-                              group_map(., 
-                                        ~ trapz(.x$time_scaled, pull(.x, x))) %>% 
-                              unlist()
-                          }
-  ) %>% 
-    bind_cols(unique(ids), .)
   
   names(functional_preds) <- c("id", colnames(basis))
   

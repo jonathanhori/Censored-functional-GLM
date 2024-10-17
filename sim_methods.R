@@ -77,11 +77,14 @@ simulate_functional_outcomes <- function(num, data, betas_real,
 }
 
 
-simulate_functional_dataset <- function(n, dim, times, fbasis) {
+simulate_functional_dataset <- function(n, dim, times, fbasis,
+                                        beta,
+                                        outcome = "binomial") {
   suppressMessages(
+    # return epsilon j with times along rows and observations along columns
     epsilon_j <- lapply(
       1:dim,
-      function(j) rnorm(n, mean = 0, sd = 1 / j^2)
+      function(j) rnorm(n, mean = 0, sd = 1 / j)
     ) |> 
       bind_cols() |> 
       t() |> 
@@ -95,12 +98,26 @@ simulate_functional_dataset <- function(n, dim, times, fbasis) {
   
   X_t <- X_t |> 
     rownames_to_column("ID") |> 
+    mutate(ID = 1:nrow(X_t)) |> 
     pivot_longer(-ID, names_to = "time", values_to = "value") |> 
     mutate(time = as.numeric(time))
   
+  # Generate outcomes
+  dat <- t(as.matrix(epsilon_j))
+  # print(dim(dat))
+  # print(length(beta[2:length(beta)]))
+  eta <- beta[1] + dat %*% beta[2:length(beta)]
+  prob <- calc_mu(eta)
+  binom_outcome <- rbinom(nrow(dat), 1, prob)
+  binom_outcome <- data.frame(status = as.numeric(binom_outcome)) |> 
+    rownames_to_column("ID") |> 
+    mutate(ID = as.numeric(ID))
+  
+  
   return(list(
     "X" = X_t,
-    "epsilon" = epsilon_j |> t()
+    "epsilon" = epsilon_j |> t(),
+    "y" = binom_outcome
     )
   )
   
@@ -137,6 +154,14 @@ simulate_binomial_dataset <- function(n, betas_real) {
   
   return(mod_data)
   
+}
+
+
+simulate_binomial_outcomes <- function(n, data, betas_real) {
+  eta <- as.matrix(data) %*% betas_real
+  p <- calc_mu(eta)
+  outcome <- rbinom(n, 1, p)
+  return(outcome)
 }
 
 simulate_binomial_datasets <- function(num, n, betas_real) {
