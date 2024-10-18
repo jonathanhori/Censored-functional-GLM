@@ -503,8 +503,8 @@ confint_fglm <- function(object,
     summand <- omega_star_squared %*% diag(1 /decomp$values)
     
     interval <- list(
-      "lower" = beta_t_hat - sqrt(c_alpha * diag(Theta)),
-      "upper" =  beta_t_hat + sqrt(c_alpha * diag(Theta))
+      "lower" = beta_t_hat - sqrt(c_alpha * rowSums(summand)),
+      "upper" =  beta_t_hat + sqrt(c_alpha * rowSums(summand))
     )
   }
   

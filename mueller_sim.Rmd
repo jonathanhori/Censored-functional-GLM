@@ -343,7 +343,6 @@ We follow the simulation scheme described above. Simulate 100 datasets of 2000 s
 
 ```{r}
 set.seed(123)
-
 k <- 100
 n = 2000
 p_sim = 20
@@ -367,21 +366,31 @@ beta_t <- func_basis_sim %*% func_beta_real
 func_basis_0 <- create_basis(p0, 
                              times,
                              "sin")
+
+data_list <- lapply(
+  1:k,
+  function(x) {
+    simulate_functional_dataset(n,
+                                p_sim,
+                                times,
+                                func_basis_sim,
+                                c(beta_0, func_beta_real),
+                                "binomial"
+    )
+  }
+)
+
 ```
 
 
 ```{r, eval = F}
+
+
 est_list <- lapply(
   1:k,
   function(x) {
     # Simulate data
-    fdata <- simulate_functional_dataset(n,
-                                         p_sim,
-                                         times,
-                                         func_basis_sim,
-                                         c(beta_0, func_beta_real),
-                                         "binomial"
-    )
+    fdata <- data_list[x]
     
     fpreds <- process_functional_data(fdata$X$ID,
                                       fdata$X$time,
@@ -413,6 +422,7 @@ est_list <- lapply(
 est_list <- readRDS("./mueller_ests.rds")
 ```
 
+### Bias in parameters
 TODO: compare bias in $\beta(t)$ instead of $\beta_j$.
 ```{r}
 
@@ -459,16 +469,52 @@ beta_ci_frame <- lapply(1:length(est_list),
                         }
 ) |> 
   bind_rows()
+
+beta_ci_frame
 ```
 
+
+
+### Plot Beta(t) with confidence itnervals
 ```{r}
 beta_ci_frame |> 
+  mutate(bias = beta_t_real - beta_t_est) |> 
   # group_by(index) |>
   ggplot() +
-  geom_line(aes(x = time, y = beta_t_real), color = "red") +
-  geom_smooth(aes(x = time, y = beta_t_est)) +
+  geom_line(aes(x = time, y = beta_t_real, color = "Beta(t)")) +
+  geom_smooth(aes(x = time, y = beta_t_est, color = "Beta(t) hat")) +
+  geom_smooth(aes(x = time, y = bias, color = "Bias(t)")) +
   geom_smooth(aes(x = time, y = ci_beta_l), linetype = 2, color = "black") +
-  geom_smooth(aes(x = time, y = ci_beta_u), linetype = 2, color = "black")
+  geom_smooth(aes(x = time, y = ci_beta_u), linetype = 2, color = "black") + 
+  labs(
+    title = "Beta(t)"
+  )
+  theme(legend.position = "bottom")
 ```
 
+
+### Bias in predictions of $\hat\mu$
+
+```{r}
+mu_frame <- lapply(1:length(data_list),
+                   function(i) {
+                     x = est_list[[i]]
+                     
+                     p_hat <- predict_fglm(x, x$fitdata$X)
+                     p_real <- calc_mu(beta_0 + 
+                                      data_list[[i]]$epsilon %*% func_beta_real)
+                     
+                     bind_cols(
+                       mu_hat = p_hat,
+                       mu_real = p_real
+                     )
+                   }
+) |> 
+  bind_rows()
+x = est_list[[1]]    
+x$fitdata$X
+predict_fglm(x, x$fitdata$X)
+
+eta <- beta_0 + data_list[[1]]$epsilon %*% func_beta_real
+```
 
