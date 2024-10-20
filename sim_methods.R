@@ -17,7 +17,7 @@ sim_surv_outcomes <- function(betas_real, data,
                               cens_exp_rate = 0.1,
                               time_cutoff = Inf,
                               time_max = Inf,
-                              cens_method = "None") {
+                              cens_method = "random") {
   eta <- as.matrix(data) %*% betas_real
   n <- length(eta)
   times_actual <- weib_time(eta, shape, scale)[, 1]
@@ -77,8 +77,67 @@ simulate_functional_outcomes <- function(num, data, betas_real,
 }
 
 
+# simulate_functional_dataset <- function(n, dim, times, fbasis,
+#                                         beta,
+#                                         outcome = "binomial") {
+#   suppressMessages(
+#     # return epsilon j with times along rows and observations along columns
+#     epsilon_j <- lapply(
+#       1:dim,
+#       function(j) rnorm(n, mean = 0, sd = 1 / j)
+#     ) |> 
+#       bind_cols() |> 
+#       t() |> 
+#       as.data.frame()
+#   )
+#   
+#   X_t <- fbasis %*% as.matrix(epsilon_j) |> 
+#     t() |> 
+#     as.data.frame()
+#   names(X_t) <- paste0(times)
+#   
+#   X_t <- X_t |> 
+#     rownames_to_column("ID") |> 
+#     mutate(ID = 1:nrow(X_t)) |> 
+#     pivot_longer(-ID, names_to = "time", values_to = "value") |> 
+#     mutate(time = as.numeric(time))
+#   
+#   # Generate outcomes
+#   dat <- t(as.matrix(epsilon_j))
+#   
+#   if (outcome == "binomial") {
+#     # print(dim(dat))
+#     # print(length(beta[2:length(beta)]))
+#     eta <- beta[1] + dat %*% beta[2:length(beta)]
+#     prob <- calc_mu(eta)
+#     binom_outcome <- rbinom(nrow(dat), 1, prob)
+#     outcome_frame <- data.frame(status = as.numeric(binom_outcome)) |> 
+#       rownames_to_column("ID") |> 
+#       mutate(ID = as.numeric(ID))
+#   } else if (outcome == "tte") {
+#     dat <- cbind(intercept = rep(1, nrow(dat)), 
+#                  dat)
+#     outcome_frame <- sim_surv_outcomes(
+#       beta, 
+#       dat, 
+#       shape = 1.5, 
+#       scale = 1
+#     )
+#   }
+#   
+#   
+#   
+#   return(list(
+#     "X" = X_t,
+#     "epsilon" = epsilon_j |> t(),
+#     "y" = outcome_frame
+#     )
+#   )
+#   
+# }
+
 simulate_functional_dataset <- function(n, dim, times, fbasis,
-                                        beta,
+                                        # beta,
                                         outcome = "binomial") {
   suppressMessages(
     # return epsilon j with times along rows and observations along columns
@@ -102,29 +161,51 @@ simulate_functional_dataset <- function(n, dim, times, fbasis,
     pivot_longer(-ID, names_to = "time", values_to = "value") |> 
     mutate(time = as.numeric(time))
   
-  # Generate outcomes
-  dat <- t(as.matrix(epsilon_j))
-  # print(dim(dat))
-  # print(length(beta[2:length(beta)]))
-  eta <- beta[1] + dat %*% beta[2:length(beta)]
-  prob <- calc_mu(eta)
-  binom_outcome <- rbinom(nrow(dat), 1, prob)
-  binom_outcome <- data.frame(status = as.numeric(binom_outcome)) |> 
-    rownames_to_column("ID") |> 
-    mutate(ID = as.numeric(ID))
-  
+  # # Generate outcomes
+  # dat <- t(as.matrix(epsilon_j))
   
   return(list(
     "X" = X_t,
-    "epsilon" = epsilon_j |> t(),
-    "y" = binom_outcome
-    )
+    "epsilon" = epsilon_j |> t()
+  )
   )
   
 }
 
 ################################################################################
-simulate_binomial_dataset <- function(n, betas_real) {
+# simulate_binomial_dataset <- function(n, betas_real) {
+#   p1 <- 0.75
+#   p2 <- 0.1
+#   
+#   x1 <- rbinom(n, 1, p1)
+#   x2 <- rbinom(n, 1, p2)
+#   x3 <- rnorm(n)
+#   
+#   mod_data <- bind_cols(
+#     # intercept = rep(1, n),
+#     x1 = x1,
+#     x2 = x2,
+#     x3 = x3
+#   ) |> 
+#     as.data.frame()
+#   
+#   
+#   eta <- as.matrix(mod_data) %*% betas_real
+#   p <- calc_mu(eta)
+#   outcome <- rbinom(n, 1, p)
+# 
+#   mod_data <- bind_cols(
+#     status = outcome,
+#     mod_data
+#   ) |>
+#     mutate(id = row_number()) |>
+#     as.data.frame()
+#   
+#   return(mod_data)
+#   
+# }
+
+simulate_binomial_dataset <- function(n) {
   p1 <- 0.75
   p2 <- 0.1
   
@@ -133,23 +214,11 @@ simulate_binomial_dataset <- function(n, betas_real) {
   x3 <- rnorm(n)
   
   mod_data <- bind_cols(
-    intercept = rep(1, n),
+    # intercept = rep(1, n),
     x1 = x1,
     x2 = x2,
     x3 = x3
   ) |> 
-    as.data.frame()
-  
-  
-  eta <- as.matrix(mod_data) %*% betas_real
-  p <- calc_mu(eta)
-  outcome <- rbinom(n, 1, p)
-  
-  mod_data <- bind_cols(
-    status = outcome,
-    mod_data
-  ) |> 
-    mutate(id = row_number()) |> 
     as.data.frame()
   
   return(mod_data)
