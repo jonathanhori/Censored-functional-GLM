@@ -77,68 +77,68 @@ simulate_functional_outcomes <- function(num, data, betas_real,
 }
 
 
-# simulate_functional_dataset <- function(n, dim, times, fbasis,
-#                                         beta,
-#                                         outcome = "binomial") {
-#   suppressMessages(
-#     # return epsilon j with times along rows and observations along columns
-#     epsilon_j <- lapply(
-#       1:dim,
-#       function(j) rnorm(n, mean = 0, sd = 1 / j)
-#     ) |> 
-#       bind_cols() |> 
-#       t() |> 
-#       as.data.frame()
-#   )
-#   
-#   X_t <- fbasis %*% as.matrix(epsilon_j) |> 
-#     t() |> 
-#     as.data.frame()
-#   names(X_t) <- paste0(times)
-#   
-#   X_t <- X_t |> 
-#     rownames_to_column("ID") |> 
-#     mutate(ID = 1:nrow(X_t)) |> 
-#     pivot_longer(-ID, names_to = "time", values_to = "value") |> 
-#     mutate(time = as.numeric(time))
-#   
-#   # Generate outcomes
-#   dat <- t(as.matrix(epsilon_j))
-#   
-#   if (outcome == "binomial") {
-#     # print(dim(dat))
-#     # print(length(beta[2:length(beta)]))
-#     eta <- beta[1] + dat %*% beta[2:length(beta)]
-#     prob <- calc_mu(eta)
-#     binom_outcome <- rbinom(nrow(dat), 1, prob)
-#     outcome_frame <- data.frame(status = as.numeric(binom_outcome)) |> 
-#       rownames_to_column("ID") |> 
-#       mutate(ID = as.numeric(ID))
-#   } else if (outcome == "tte") {
-#     dat <- cbind(intercept = rep(1, nrow(dat)), 
-#                  dat)
-#     outcome_frame <- sim_surv_outcomes(
-#       beta, 
-#       dat, 
-#       shape = 1.5, 
-#       scale = 1
-#     )
-#   }
-#   
-#   
-#   
-#   return(list(
-#     "X" = X_t,
-#     "epsilon" = epsilon_j |> t(),
-#     "y" = outcome_frame
-#     )
-#   )
-#   
-# }
-
-simulate_functional_dataset <- function(n, dim, times, fbasis,
-                                        # beta,
+simulate_functional_dataset.binom <- function(n, dim, times, fbasis,
+                                        beta,
                                         outcome = "binomial") {
+  suppressMessages(
+    # return epsilon j with times along rows and observations along columns
+    epsilon_j <- lapply(
+      1:dim,
+      function(j) rnorm(n, mean = 0, sd = 1 / j)
+    ) |>
+      bind_cols() |>
+      t() |>
+      as.data.frame()
+  )
+
+  X_t <- fbasis %*% as.matrix(epsilon_j) |>
+    t() |>
+    as.data.frame()
+  names(X_t) <- paste0(times)
+
+  X_t <- X_t |>
+    rownames_to_column("ID") |>
+    mutate(ID = 1:nrow(X_t)) |>
+    pivot_longer(-ID, names_to = "time", values_to = "value") |>
+    mutate(time = as.numeric(time))
+
+  # Generate outcomes
+  dat <- t(as.matrix(epsilon_j))
+
+  if (outcome == "binomial") {
+    # print(dim(dat))
+    # print(length(beta[2:length(beta)]))
+    eta <- beta[1] + dat %*% beta[2:length(beta)]
+    prob <- calc_mu(eta)
+    binom_outcome <- rbinom(nrow(dat), 1, prob)
+    outcome_frame <- data.frame(status = as.numeric(binom_outcome)) |>
+      rownames_to_column("ID") |>
+      mutate(ID = as.numeric(ID))
+  } else if (outcome == "tte") {
+    dat <- cbind(intercept = rep(1, nrow(dat)),
+                 dat)
+    outcome_frame <- sim_surv_outcomes(
+      beta,
+      dat,
+      shape = 1.5,
+      scale = 1
+    )
+  }
+
+
+
+  return(list(
+    "X" = X_t,
+    "epsilon" = epsilon_j |> t(),
+    "y" = outcome_frame
+    )
+  )
+
+}
+
+simulate_functional_dataset <- function(n, dim, times, fbasis) {
+                                        # beta,
+                                        # outcome = "binomial"
   suppressMessages(
     # return epsilon j with times along rows and observations along columns
     epsilon_j <- lapply(
@@ -214,6 +214,7 @@ simulate_binomial_dataset <- function(n) {
   x3 <- rnorm(n)
   
   mod_data <- bind_cols(
+    ID = 1:n,
     # intercept = rep(1, n),
     x1 = x1,
     x2 = x2,

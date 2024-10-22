@@ -19,8 +19,8 @@ calc_eta <- function(beta, data) {
 }
 
 calc_mu <- function(eta) {
-  # 1 / (1 + exp(-eta))
-  exp(eta) / (1 + exp(eta))
+  1 / (1 + exp(-eta))
+  # exp(eta) / (1 + exp(eta))
 }
 
 calc_gprime <- function(mu) {
@@ -313,6 +313,9 @@ fit_cens_fglm <- function(design_matrix,
     ghat_t <- weights
   }
   
+  print(summary(as.numeric(weights != 0)))
+  print(summary(weights))
+  
   n <- nrow(X)
   L <- ncol(X)
   
@@ -320,14 +323,15 @@ fit_cens_fglm <- function(design_matrix,
   beta_0 <- chol2inv(chol((t(X) %*% X))) %*% t(X) %*% y[, "status"]
   # beta_0 <- solve(t(X) %*% X) %*% t(X) %*% y[, "status"]
   sigma_sq_0 <- rep(1, n)
-  mu_0 <- calc_eta(beta_0, X) |>  
-    calc_mu()
+  eta_0 <- calc_eta(beta_0, X)
+  mu_0 <- calc_mu(eta_0)
   gprime_0 <- calc_gprime(mu_0)
   D_0 <- calc_D(X, gprime_0, sigma_sq_0, weights)
   
   # Values to update during each iteration
   beta_curr <- beta_0
   sigma_sq_curr <- sigma_sq_0
+  eta_curr <- eta_0
   mu_curr <- mu_0
   gprime_curr <- gprime_0
   D_curr <- D_0
@@ -337,12 +341,15 @@ fit_cens_fglm <- function(design_matrix,
   diff <- rep(1, L)
   it <- 0
   while (any(diff > tol) && it <= max_iter) {
+    # check eta distribution
     it <- it + 1
     # print(it)
     # print(beta_curr)
     
     # Update mean and linear predictor
     eta_curr <- calc_eta(beta_curr, X)
+    print(summary(as.vector(eta_curr)))
+    eta_curr <- pmin(pmax(eta_curr, -50), 50)
     mu_curr <- calc_mu(eta_curr)  
     gprime_curr <- calc_gprime(mu_curr)
     
@@ -367,6 +374,9 @@ fit_cens_fglm <- function(design_matrix,
     
     ###########
     wts <- as.vector(weights * gprime_curr ^ 2 / sigma_sq_curr)
+    # print(summary(weights))
+    
+    # print(summary(wts))
     # wts <- c(weights * gprime_curr) # ^ 2 / sigma_sq_curr) # simplifies
     # W <- diag(wts)
     W <- Diagonal(x = wts)
