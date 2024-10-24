@@ -4,7 +4,7 @@ author: "Jonathan Hori"
 date: "2024-09-05"
 
 knit: (function(inputFile, encoding) {
-      out_dir <- "reports";
+      out_dir <- "../html";
       if(!file.exists(out_dir)) {   dir.create(out_dir) };
       rmarkdown::render(inputFile,
                         encoding=encoding,
@@ -42,9 +42,9 @@ library(survival)
 
 
 ```{r}
-source("./R/model_methods.R")
-source("./R/data_methods.R")
-source("./R/sim_methods.R")
+source("../R/model_methods.R")
+source("../R/data_methods.R")
+source("../R/sim_methods.R")
 ```
 
 ```{r}
@@ -395,7 +395,7 @@ data_list[[1]]$X |> head()
 ```
 
 ### Fit models
-```{r, eval = F}
+```{r}
 system.time(
 est_list <- lapply(
   1:k,
@@ -432,9 +432,12 @@ est_list <- lapply(
 # 145.705   1.400 149.290 
 ```
 
+
 ```{r}
-est_list <- readRDS("./mueller_ests_binom.rds")
+# est_list <- readRDS("./mueller_ests_binom.rds")
 ```
+
+
 
 ### Bias in parameters
 
@@ -685,48 +688,120 @@ beta_sim
 ###########################
 # Simulate true X(t), Z, status given real betas and true basis dimension
 set.seed(123)
-data_list.binom <- lapply(
-  1:k,
-  function(x) {
-    # Generate X(t)
-    func_data <- simulate_functional_dataset(n,
-                                p_sim,
-                                times,
-                                func_basis_sim#,
-                                # c(beta_0, func_beta_real),
-                                # "binomial"
+
+scales <- c(0.005, 0.5)
+cens_scale <- c(0.1, 0.5)
+# data_list.tte1 <- data_list.tte
+
+combs <- expand.grid(scales = scales, 
+            cens_scale = cens_scale)
+
+# map over scales for Weibull baseline hazard, and exponentital scale param for censoring
+data_list.tte <- map2(
+  combs$scales,
+  combs$cens_scale,
+  function(scale,
+           cens_scale) {
+    # Simulate k-many datasets
+    data <- lapply(
+      1:k,
+      function(x) {
+        # Generate X(t)
+        func_data <- simulate_functional_dataset(n,
+                                                 p_sim,
+                                                 times,
+                                                 func_basis_sim
+        )
+        
+        # Generate Z
+        scalar_data <- simulate_binomial_dataset(n)
+        
+        dat <- cbind(
+          intercept = rep(1, ncol(func_data$epsilon)),
+          scalar_data,
+          func_data$epsilon
+        ) |> 
+          select(-any_of(c("id", "ID")))
+        # print(dat)
+        
+        # Generate T, y
+        outcomes <- sim_surv_outcomes(
+          beta_sim, 
+          dat, 
+          shape = 1.5, 
+          scale = scale,
+          cens_exp_rate = cens_scale
+        ) |> 
+          mutate(min_time = pmin(eventtime, rep(t0, times = nrow(dat))))
+        
+        return(
+          list(
+            X = func_data$X,
+            Z = scalar_data,
+            y = outcomes
+          )
+        )
+      }
     )
-    # print(func_data$epsilon)
     
-    # Generate Z
-    scalar_data <- simulate_binomial_dataset(n)
-    
-    dat <- cbind(
-      intercept = rep(1, ncol(func_data$epsilon)),
-      scalar_data,
-      func_data$epsilon
-    ) |> 
-      select(-any_of(c("id", "ID")))
-    # print(dat)
-    
-    # Generate T, y
-    outcomes <- sim_surv_outcomes(
-      beta_sim, 
-      dat, 
-      shape = 1.5, 
-      scale = 0.005
-    ) |> 
-      mutate(min_time = pmin(eventtime, rep(t0, times = nrow(dat))))
-    
-    return(
-      list(
-        X = func_data$X,
-        Z = scalar_data,
-        y = outcomes
-      )
+    list(
+      scale = scale,
+      cens_scale = cens_scale,
+      data = data
     )
   }
 )
+```
+
+```{r}
+length(data_list.tte[1])
+data_list.tte[[1]]$scale
+```
+
+
+```{r}
+# data_list.tte <- lapply(
+#   1:k,
+#   function(x) {
+#     # Generate X(t)
+#     func_data <- simulate_functional_dataset(n,
+#                                 p_sim,
+#                                 times,
+#                                 func_basis_sim#,
+#                                 # c(beta_0, func_beta_real),
+#                                 # "binomial"
+#     )
+#     
+#     # Generate Z
+#     scalar_data <- simulate_binomial_dataset(n)
+#     
+#     dat <- cbind(
+#       intercept = rep(1, ncol(func_data$epsilon)),
+#       scalar_data,
+#       func_data$epsilon
+#     ) |> 
+#       select(-any_of(c("id", "ID")))
+#     # print(dat)
+#     
+#     # Generate T, y
+#     outcomes <- sim_surv_outcomes(
+#       beta_sim, 
+#       dat, 
+#       shape = 1.5, 
+#       scale = 0.005,
+#       cens_exp_rate = 0.005
+#     ) |> 
+#       mutate(min_time = pmin(eventtime, rep(t0, times = nrow(dat))))
+#     
+#     return(
+#       list(
+#         X = func_data$X,
+#         Z = scalar_data,
+#         y = outcomes
+#       )
+#     )
+#   }
+# )
 
 # data_list.binom[[1]]
 # data_list[[1]]
@@ -734,20 +809,29 @@ data_list.binom <- lapply(
 
 
 ```{r}
-lapply(data_list.binom,
-       function(x) x$y$status |> mean()) |> 
-  unlist() |> 
-  summary()
-
-lapply(data_list.binom,
-       function(x) x$y$eventtime |> summary()) |> 
-  bind_rows() |> 
-  colMeans()
-
-lapply(data_list.binom,
-       function(x) x$y$cens_status |> mean()) |> 
-  unlist() |> 
-  summary()
+summary_list <- lapply(data_list.tte,
+       function(x) {
+         print(paste0("Scale: ", x$scale))
+         print(paste0("Cens_scale: ", x$cens_csale))
+         
+         rbind(
+           status = 
+             lapply(x$data,
+                    function(dat) dat$y$status |> mean()) |> 
+             unlist() |> 
+             summary(),
+           eventtime = 
+             lapply(x$data,
+                    function(dat) dat$y$eventtime |> summary()) |> 
+             bind_rows() |> 
+             colMeans(),
+           cens_rate = 
+             lapply(x$data,
+                    function(dat) dat$y$cens_status |> mean()) |> 
+             unlist() |> 
+             summary()
+         ) |> print()
+       })
 ```
 
 
@@ -756,84 +840,121 @@ PROBLEM when using IPCW: Variance issue with positive definiteness
 
 `error in evaluating the argument 'x' in selecting a method for function 'chol2inv': LAPACK routine 'dpotrf': leading principal minor of order 1 is not positive`
 ```{r, eval = F}
+# data_list.binom[[1]]$y |>
+#   select("cens_status") |>
+#   summary()
+
 system.time(
-est_list.binom <- lapply(
-  1:1,
-  function(x) {
-    # Simulate data
-    fdata <- data_list.binom[[x]]
-    
-    fpreds <- process_functional_data(fdata$X$ID,
-                                      fdata$X$time,
-                                      fdata$X$value,
-                                      func_basis_0)
-    
-    
-    # return(fpreds)
-    mod_data <- cbind(
-      intercept = rep(1, nrow(fpreds)),
-      fdata$Z |> select(-ID),
-      fpreds |> select(-id)
-    )
-    # return(mod_data)
-    
-    mod_results <- fit_cens_fglm(
-      mod_data,
-      fdata$y,
-      step = 0.1,
-      weights = TRUE
-    )
-
-
-    return(mod_results)
-  }
+  grid_est_list.tte <- lapply(data_list.tte,
+         function(x) {
+           est_list.tte <- lapply(
+             1:k,
+             function(i) {
+               # Simulate data
+               fdata <- x$data[[i]]
+               
+               fpreds <- process_functional_data(fdata$X$ID,
+                                                 fdata$X$time,
+                                                 fdata$X$value,
+                                                 func_basis_0)
+               
+               
+               # return(fpreds)
+               mod_data <- cbind(
+                 intercept = rep(1, nrow(fpreds)),
+                 fdata$Z |> select(-ID),
+                 fpreds |> select(-id)
+               )
+               # return(mod_data)
+               
+               mod_results <- fit_cens_fglm(
+                 mod_data,
+                 fdata$y,
+                 step = 0.1,
+                 weights = FALSE
+               )
+               
+               
+               return(mod_results)
+             }
+           )
+         }
+  )
 )
-)
 
-saveRDS(est_list.binom, "mueller_ests_func.rds")
+
+saveRDS(grid_est_list.tte, "grid_mueller_ests_func.rds")
+
+# est_list.tte[[1]]$beta
+
 ```
 
 ```{r}
-est_list.binom <- readRDS("mueller_ests_func.rds")
+# est_list.binom <- readRDS("mueller_ests_func.rds")
 ```
 
 
 ```{r}
-est_list.binom[[1]]$beta
+est_list.tte[[1]]$beta
 
-data_list.binom[[1]]$y
+est_list.tte[[1]]$y
 ```
+
 ```{r}
 # names(beta_sim)
-betas <- lapply(est_list.binom, function(x) x$beta)
-beta_frame <- as.data.frame(do.call(cbind, betas)) |> t()
-colnames(beta_frame) <- names(beta_sim)
+bias_frame_grid <- data.frame()
 
-bias_frame <- beta_frame - rep(beta_sim[1:ncol(beta_frame)], each = nrow(beta_frame))
-# rep(beta_sim, each = nrow(beta_frame))
+for (i in 1:nrow(combs)) {
+  est_list.tte <- grid_est_list.tte[[i]]
+  
+  betas <- lapply(est_list.tte, function(x) x$beta)
+  beta_frame <- as.data.frame(do.call(cbind, betas)) |> t()
+  colnames(beta_frame) <- names(beta_sim)
+  
+  bias_frame <- beta_frame - rep(beta_sim[1:ncol(beta_frame)], 
+                                 each = nrow(beta_frame))
+  # rep(beta_sim, each = nrow(beta_frame))
+  # bias_frame
+  bias_frame <- bias_frame |> 
+    as_tibble() |> 
+    pivot_longer(everything(),
+                 names_to = "predictor",
+                 values_to = "bias") |> 
+    mutate(
+      scale = combs$scales[i],
+      cens_scale = combs$cens_scale[i],
+      predictor = factor(predictor, levels = unique(predictor))
+    )
+  
+  bias_frame |>
+    ggplot() +
+    geom_boxplot(aes(x = predictor, y = bias))+
+    labs(
+      title = "Bias in individual parameters beta_j"
+    ) |> 
+    print()
+  
+  bias_frame_grid <- rbind(bias_frame_grid, bias_frame)
+}
 
-bias_frame <- bias_frame |> 
-  as_tibble() |> 
-  pivot_longer(everything(),
-               names_to = "predictor",
-               values_to = "bias")
-
-bias_frame |> mutate(
-    predictor = factor(predictor, levels = unique(predictor))
-  ) |> 
+bias_frame_grid |> 
   ggplot() +
-  geom_boxplot(aes(x = predictor, y = bias))+
+  geom_boxplot(aes(x = predictor, y = bias)) +
+  facet_grid(cols = vars(scale), rows = vars(cens_scale),
+             labeller = label_both) +
   labs(
     title = "Bias in individual parameters beta_j"
   )
+
 ```
+
 ```{r}
 nfunc <- ncol(func_basis_0)
 npred <- ncol(func_basis_0) + 3 + 1
 
-beta_ci_frame <- lapply(1:length(est_list.binom),
+beta_ci_frame <- lapply(1:length(est_list.tte),
                         function(i) {
-                          x = est_list.binom[[i]]
+                          x = est_list.tte[[i]]
                           ci_beta <- confint_fglm(x, 
                                                   func_basis = func_basis_0)
                           bind_cols(
@@ -869,3 +990,4 @@ beta_ci_frame |>
   )
   theme(legend.position = "bottom")
 ```
+
