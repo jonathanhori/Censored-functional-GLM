@@ -38,7 +38,7 @@ sim_surv_outcomes <- function(betas_real, data,
     time_obs <- pmin(times_actual, time_cens)
     
     status <- as.numeric(times_actual <= time_cutoff & 
-                           times_actual <= time_cens)
+                           times_actual <= time_cens) # ensure uncensored
     cens_status <- as.numeric(time_cens <= times_actual & 
                                 time_cens <= time_cutoff)
     
@@ -76,7 +76,7 @@ simulate_functional_outcomes <- function(num, data, betas_real,
   })
 }
 
-
+# todo: combine with below function, omit generation of outcome
 simulate_functional_dataset.binom <- function(n, dim, times, fbasis,
                                         beta,
                                         outcome = "binomial") {
@@ -114,18 +114,7 @@ simulate_functional_dataset.binom <- function(n, dim, times, fbasis,
     outcome_frame <- data.frame(status = as.numeric(binom_outcome)) |>
       rownames_to_column("ID") |>
       mutate(ID = as.numeric(ID))
-  } else if (outcome == "tte") {
-    dat <- cbind(intercept = rep(1, nrow(dat)),
-                 dat)
-    outcome_frame <- sim_surv_outcomes(
-      beta,
-      dat,
-      shape = 1.5,
-      scale = 1
-    )
   }
-
-
 
   return(list(
     "X" = X_t,

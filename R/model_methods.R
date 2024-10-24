@@ -3,7 +3,8 @@
 calc_ipc_weights <- function(cens_dist_estimator,
                              cens_status_col, 
                              min_time_col) {
-  ghat_t <- predict(cens_dist_estimator, times = as.matrix(min_time_col),
+  ghat_t <- predict(cens_dist_estimator, 
+                    times = as.matrix(min_time_col),
                     level.chaos = 2,
                     type = "surv")
   list(
@@ -53,9 +54,15 @@ calc_D <- function(data_matrix,
                    gprime,
                    sigma_sq,
                    weights) {
-  wts <- gprime / sqrt(sigma_sq) * weights
+  # print(dim(gprime))
+  # print(length(sigma_sq))
+  # print(length(weights))
+  # wts <- gprime / sqrt(sigma_sq) * weights
+  wts <- as.vector(sqrt(gprime) * weights)
   
   data_matrix * rep(wts, times = ncol(data_matrix))
+  
+  # Alternate approaches below much slower
   
   # data_matrix * rep(gprime, times = ncol(data_matrix)) /
   #   rep(sqrt(sigma_sq), times = ncol(data_matrix)) *
@@ -280,7 +287,8 @@ fit_cens_fglm <- function(design_matrix,
                           step = 0.1, # todo optimize step
                           weights = TRUE,
                           dim = 0,
-                          basis_type = "sin") {
+                          basis_type = "sin",
+                          verbose = FALSE) {
   
   if (dim < 1) {
     # functional predictors are precomputed or not needed
@@ -306,22 +314,23 @@ fit_cens_fglm <- function(design_matrix,
     weight_obj <- calc_ipc_weights(km_est,
                                    y[, "cens_status"],
                                    y[, "min_time"])
-    weights <- weight_obj$weights#[, 1]
+    weights <- weight_obj$weights #[, 1]
     ghat_t <- weight_obj$ghat_t
   } else {
     weights <- rep(1, nrow(y))
     ghat_t <- weights
   }
   
-  print(summary(as.numeric(weights != 0)))
-  print(summary(weights))
-  
+  if (verbose) {
+    print("weights")
+    print(summary(weights))
+  }
+
   n <- nrow(X)
   L <- ncol(X)
   
   # initialize values at starting iteration
   beta_0 <- chol2inv(chol((t(X) %*% X))) %*% t(X) %*% y[, "status"]
-  # beta_0 <- solve(t(X) %*% X) %*% t(X) %*% y[, "status"]
   sigma_sq_0 <- rep(1, n)
   eta_0 <- calc_eta(beta_0, X)
   mu_0 <- calc_mu(eta_0)
@@ -344,12 +353,12 @@ fit_cens_fglm <- function(design_matrix,
     # check eta distribution
     it <- it + 1
     # print(it)
-    # print(beta_curr)
+    
     
     # Update mean and linear predictor
     eta_curr <- calc_eta(beta_curr, X)
-    print(summary(as.vector(eta_curr)))
-    eta_curr <- pmin(pmax(eta_curr, -50), 50)
+    # print(summary(as.vector(eta_curr)))
+    # eta_curr <- pmin(pmax(eta_curr, -50), 50)
     mu_curr <- calc_mu(eta_curr)  
     gprime_curr <- calc_gprime(mu_curr)
     
@@ -369,16 +378,40 @@ fit_cens_fglm <- function(design_matrix,
     # 
     # Theta <- I_beta %*% Gamma_beta_inv %*% I_beta
     # Theta_inv <- chol2inv(chol(Theta))
-    
+
     # print(Theta_inv)
     
-    ###########
-    wts <- as.vector(weights * gprime_curr ^ 2 / sigma_sq_curr)
-    # print(summary(weights))
     
+    if (verbose) {
+      print(it)
+      print("beta")
+      print(beta_curr)
+      print('mu')
+      print(summary(as.vector(mu_curr)))
+      print('gprime')
+      print(summary(as.vector(gprime_curr)))
+      
+      
+      # print(gprime_curr[1:5, ])
+      # print(sigma_sq_curr[1:5, ])
+      # print(weights[1:5])
+      
+      # print(
+      #   bind_cols(
+      #   mu = as.vector(mu_curr),
+      #   status = y[, "status"]
+      # ) |> 
+      #   ggplot() +
+      #   geom_point(aes(x = mu, y = status))
+      # )
+    }
+    
+    ###########
+    # wts <- as.vector(weights * gprime_curr ^ 2 / sigma_sq_curr)
+    wts <- as.vector(weights * gprime_curr) # ^ 2 / sigma_sq_curr) # simplifies
+    # print(summary(as.vector(sigma_sq_curr)))
     # print(summary(wts))
-    # wts <- c(weights * gprime_curr) # ^ 2 / sigma_sq_curr) # simplifies
-    # W <- diag(wts)
+    
     W <- Diagonal(x = wts)
     # print(W)
     Var_inv <- t(X) %*% W %*% X
@@ -389,12 +422,15 @@ fit_cens_fglm <- function(design_matrix,
     ###########
     # Approach 1
     # beta_diff <- Theta %*%
-    # beta_diff <- (Theta_inv / n) %*%
+    # beta_diff <- (Theta_inv / n) %*%          # should be same as Var_est
+    # beta_diff <- Gamma_beta_inv %*%
+    # beta_diff <- n * I_beta_inv %*%
+    # beta_diff <- (1 / n) * Var_est %*%        # always takes max iterations
     beta_diff <- Var_est %*%
-      t(D_curr) %*% Diagonal(x = as.vector(1 / sqrt(sigma_sq_curr))) %*% #diag(c(1 / sqrt(sigma_sq_curr))) %*% #Diagonal(x = c(1 / sqrt(sigma_sq_curr))) %*%
+      t(D_curr) %*% Diagonal(x = as.vector(1 / sqrt(sigma_sq_curr))) %*%
       (y[, "status"] - mu_curr)
     beta <- beta_curr + step * beta_diff
-    
+
     ############
     # Approach 2
     # wts_inv <- 1 / wts
