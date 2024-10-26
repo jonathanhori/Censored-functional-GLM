@@ -344,6 +344,15 @@ lapply(1:20,
                 y = beta_t), color = "blue") +
   facet_grid(cols = vars(p))
 ```
+## Simulations
+
+1. Replicate Müller + Stadtmüller (2005) simulation exactly
+  - Functional predictors, binomial outcomes
+2. Replicate Müller simulation for functional predictors,
+  - Functional and scalar predictors, time-to-event outcomes from proportional odds model
+  - Compare alternate baseline hazard scale and censoring scale parameters
+3. Same as (2), but with binomial outcomes. Compare whether performance is due to 
+
 
 
 ## Simulate binomial for true dimension
@@ -495,7 +504,7 @@ beta_ci_frame |> head()
 
 
 
-### Plot Beta(t) with confidence itnervals
+### Plot Beta(t) with confidence intervals
 ```{r}
 beta_ci_frame |> 
   mutate(bias = beta_t_real - beta_t_est) |> 
@@ -541,10 +550,10 @@ coverage_frame |>
 coverage_frame |> 
   ggplot() +
   geom_smooth(aes(x = time, y = ci_length)) +
-  labs(title = "Width of beta CI at time t") + 
-  theme(axis.title.x=element_blank(),
-    axis.text.x=element_blank(),
-    axis.ticks.x=element_blank())
+  labs(title = "Width of beta CI at time t") #+ 
+  # theme(axis.title.x=element_blank(),
+  #   axis.text.x=element_blank(),
+  #   axis.ticks.x=element_blank())
   
 ```
 
@@ -737,6 +746,7 @@ data_list.tte <- map2(
         return(
           list(
             X = func_data$X,
+            epsilon = func_data$epsilon,
             Z = scalar_data,
             y = outcomes
           )
@@ -753,13 +763,9 @@ data_list.tte <- map2(
 )
 ```
 
-```{r}
-length(data_list.tte[1])
-data_list.tte[[1]]$scale
-```
 
 
-```{r}
+```{r, echo = F}
 # data_list.tte <- lapply(
 #   1:k,
 #   function(x) {
@@ -836,10 +842,87 @@ summary_list <- lapply(data_list.tte,
 
 
 ### Fit models
+
 PROBLEM when using IPCW: Variance issue with positive definiteness
 
-`error in evaluating the argument 'x' in selecting a method for function 'chol2inv': LAPACK routine 'dpotrf': leading principal minor of order 1 is not positive`
+Original example. Not causing problems anymore?
 ```{r, eval = F}
+# `error in evaluating the argument 'x' in selecting a method for function 'chol2inv': 
+# LAPACK routine 'dpotrf': leading principal minor of order 1 is not positive`
+
+# data_list.tte[[1]]$data[[i]]$
+# est_list.tte_example <- lapply(
+#              1:1,
+#              function(i) {
+#                # Simulate data
+#                fdata <- data_list.tte[[1]]$data[[i]]
+#                
+#                # fpreds <- process_functional_data(fdata$X$ID,
+#                #                                   fdata$X$time,
+#                #                                   fdata$X$value,
+#                #                                   func_basis_0)
+#                
+#                func_table <- fdata$X
+#                scalar_data <- cbind(
+#                  intercept = rep(1, nrow(fdata$Z)),
+#                  fdata$Z |> select(-ID),
+#                )
+#                # return(mod_data)
+#                
+#                # mod_results <- fit_cens_fglm(
+#                #   mod_data,
+#                #   fdata$y,
+#                #   step = 0.1,
+#                #   weights = FALSE
+#                # )
+#                
+#                mod_results <- fit_cens_fglm.with_basis(
+#                  scalar_design_matrix = scalar_data, 
+#                  functional_design_matrix = fdata$X,
+#                  outcome_matrix = fdata$y,
+#                  weights = TRUE,
+#                  func_dim = p0
+#                )
+#                
+#                
+#                return(mod_results)
+#              }
+#            )
+# 
+# est_list.tte_example[[1]]$beta
+
+
+est_list.tte_example <- lapply(
+             1:1,
+             function(i) {
+               # Simulate data
+               fdata <- data_list.tte[[1]]$data[[i]]
+              
+               scalar_data <- cbind(
+                 intercept = rep(1, nrow(fdata$Z)),
+                 fdata$Z |> select(-ID),
+               )
+
+               mod_results <- fit_cens_fglm.with_basis(
+                 scalar_design_matrix = scalar_data, 
+                 functional_design_matrix = fdata$X,
+                 outcome_matrix = fdata$y,
+                 weights = TRUE,
+                 func_dim = p0
+               )
+               
+               
+               return(mod_results)
+             }
+           )
+
+est_list.tte_example[[1]]$beta
+```
+
+
+Fit models for scale grid
+
+```{r, eval = T}
 # data_list.binom[[1]]$y |>
 #   select("cens_status") |>
 #   summary()
@@ -891,14 +974,9 @@ saveRDS(grid_est_list.tte, "grid_mueller_ests_func.rds")
 
 ```{r}
 # est_list.binom <- readRDS("mueller_ests_func.rds")
+# grid_est_list.tte <- readRDS("grid_mueller_ests_func.rds")
 ```
 
-
-```{r}
-est_list.tte[[1]]$beta
-
-est_list.tte[[1]]$y
-```
 
 ```{r}
 # names(beta_sim)
@@ -926,14 +1004,6 @@ for (i in 1:nrow(combs)) {
       predictor = factor(predictor, levels = unique(predictor))
     )
   
-  bias_frame |>
-    ggplot() +
-    geom_boxplot(aes(x = predictor, y = bias))+
-    labs(
-      title = "Bias in individual parameters beta_j"
-    ) |> 
-    print()
-  
   bias_frame_grid <- rbind(bias_frame_grid, bias_frame)
 }
 
@@ -952,31 +1022,43 @@ bias_frame_grid |>
 nfunc <- ncol(func_basis_0)
 npred <- ncol(func_basis_0) + 3 + 1
 
-beta_ci_frame <- lapply(1:length(est_list.tte),
-                        function(i) {
-                          x = est_list.tte[[i]]
-                          ci_beta <- confint_fglm(x, 
-                                                  func_basis = func_basis_0)
-                          bind_cols(
-                            index = rep(i, times = length(times)),
-                            time = times,
-                            beta_t_real = beta_t,
-                            beta_t_est = func_basis_0 %*% 
-                              x$beta[(npred - nfunc + 1):npred],
-                            ci_beta_l = ci_beta$lower,
-                            ci_beta_u = ci_beta$upper
-                          )
-                          
-                        }
-) |> 
-  bind_rows()
+beta_ci_frame_grid <- data.frame()
 
-beta_ci_frame |> head()
+for (i in 1:nrow(combs)) {
+  est_list.tte <- grid_est_list.tte[[i]]
+  
+  beta_ci_frame <- lapply(1:length(est_list.tte),
+                          function(i) {
+                            x = est_list.tte[[i]]
+                            ci_beta <- confint_fglm(x, 
+                                                    func_basis = func_basis_0)
+                            bind_cols(
+                              index = rep(i, times = length(times)),
+                              time = times,
+                              beta_t_real = beta_t,
+                              beta_t_est = func_basis_0 %*% 
+                                x$beta[(npred - nfunc + 1):npred],
+                              ci_beta_l = ci_beta$lower,
+                              ci_beta_u = ci_beta$upper
+                            )
+                            
+                          }
+  ) |> 
+    bind_rows() |> 
+    mutate(
+      scale = combs$scales[i],
+      cens_scale = combs$cens_scale[i]
+    )
+  
+  beta_ci_frame_grid <- rbind(beta_ci_frame_grid, beta_ci_frame)
+}
+
+beta_ci_frame_grid |> head()
 ```
 
-### Plot Beta(t) with confidence itnervals
+### Plot Beta(t) with confidence intervals
 ```{r}
-beta_ci_frame |> 
+beta_ci_frame_grid |> 
   mutate(bias = beta_t_real - beta_t_est) |> 
   # group_by(index) |>
   ggplot() +
@@ -987,7 +1069,76 @@ beta_ci_frame |>
   geom_smooth(aes(x = time, y = ci_beta_u), linetype = 2, color = "black") + 
   labs(
     title = "Beta(t)"
-  )
-  theme(legend.position = "bottom")
+  ) +
+  facet_grid(cols = vars(scale), rows = vars(cens_scale),
+             labeller = label_both) 
+  # theme(legend.position = "bottom")
+```
+
+
+### Bias in predictions of $\hat\mu$
+
+```{r}
+
+mu_frame_grid <- data.frame()
+# names(data_list.tte[[1]]$data)
+
+for (i in 1:nrow(combs)) {
+  est_list.tte <- grid_est_list.tte[[i]]
+  mu_frame <- lapply(1:length(data_list.tte[[i]]$data),
+                     function(j) {
+                       x = est_list.tte[[i]]
+                       dat = data_list.tte[[i]]$data
+                       
+                       p_hat <- predict_fglm(x, x$fitdata$X)
+                       p_real <- calc_mu(beta_0 + 
+                                           dat[[j]]$epsilon %*% func_beta_real)
+                       
+                       ci_mu <- confint_fglm(x, "mu")
+                       
+                       bind_cols(
+                         mod_num = as.character(j),
+                         mu_hat = p_hat,
+                         mu_real = p_real,
+                         mu_ci_lower = ci_mu$lower,
+                         mu_ci_upper = ci_mu$upper
+                       ) |> 
+                         mutate(bias = mu_real - mu_hat)
+                     }
+  ) |> 
+    bind_rows() |> 
+    mutate(
+      scale = combs$scales[i],
+      cens_scale = combs$cens_scale[i]
+    )
+  
+  mu_frame_grid <- rbind(mu_frame_grid, mu_frame)
+}
+
+# mu_frame |> head()
+
+# mu_frame_grid |> filter(scale == 0.005, cens_scale == 0.1)
+
+mu_frame_grid |> 
+  # filter(scale == 0.005, cens_scale == 0.1) |> 
+  ggplot() +
+  geom_boxplot(aes(y = bias)) +
+  scale_x_discrete(breaks = function(x) {x[c(TRUE, FALSE, FALSE, FALSE, FALSE)]}) +
+  labs(
+    title = "Bias in predictions mu"
+  ) + 
+  theme(axis.title.x=element_blank(),
+    axis.text.x=element_blank(),
+    axis.ticks.x=element_blank()) +
+  facet_grid(cols = vars(scale), rows = vars(cens_scale),
+             labeller = label_both) 
+
+```
+
+
+```{r}
+names(grid_est_list.tte[[1]][[1]])
+grid_est_list.tte[[1]][[1]]$Theta
+grid_est_list.tte[[1]][[1]]$Var_est
 ```
 
