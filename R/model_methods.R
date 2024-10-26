@@ -32,16 +32,14 @@ calc_gprime <- function(mu) {
 
 estimate_sigma_sq <- function(mu,
                               outcome_table,
-                              dis) {
+                              dis = "bernoulli") {
   # Use kernel smoothing to estimate the variance function.
   # epsilon_sq <- (outcome_table$status - mu) ^ 2
   
-  mu * (1 - mu)
-  
-  # if (dis == "bernoulli") {
-  #   sigma_sq <- mu * (1 - mu)
-  # }
-  # return(sigma_sq)
+  if (dis == "bernoulli") {
+    sigma_sq <- mu * (1 - mu)
+  }
+  return(sigma_sq)
   
   # Todo: Determine proper method. Estimate weights and manually compute linear   
   #   combination with epsilon_sq, or fit local regression model using some package
@@ -53,12 +51,17 @@ estimate_sigma_sq <- function(mu,
 calc_D <- function(data_matrix,
                    gprime,
                    sigma_sq,
-                   weights) {
+                   weights,
+                   simplify_expression) {
   # print(dim(gprime))
   # print(length(sigma_sq))
   # print(length(weights))
   # wts <- gprime / sqrt(sigma_sq) * weights
-  wts <- as.vector(sqrt(gprime) * weights)
+  if (simplify_expression) {
+    wts <- as.vector(sqrt(gprime) * weights)
+  } else {
+    wts <- as.vector(gprime / sqrt(sigma_sq) * weights)
+  }
   
   data_matrix * rep(wts, times = ncol(data_matrix))
   
@@ -122,180 +125,19 @@ calc_Gamma_beta <- function(data_matrix,
 }
 
 ################################################################################
-# fit_cens_fglm <- function(design_matrix, 
-#                           outcome_matrix,
-#                           max_iter = 10000,
-#                           tol = 1e-8,
-#                           step = 0.1, # todo optimize step
-#                           weights = TRUE) {
-#   
-#   X <- as.matrix(design_matrix)
-#   y <- as.matrix(outcome_matrix) 
-#   # y needs "status", "eventtime", "cens_status", "min_time" cols
-#   
-#   # Estimate KM 
-#   if (weights) {
-#     missing_rows <- is.na(y[, "eventtime"])
-#     X <- X[!missing_rows, ]
-#     y <- y[!missing_rows, ]
-#     
-#     km_est <- prodlim(Hist(eventtime, cens_status) ~ 1, 
-#                       data = as.data.frame(y))
-#     weight_obj <- calc_ipc_weights(km_est,
-#                                 y[, "cens_status"],
-#                                 y[, "min_time"])
-#     weights <- weight_obj$weights#[, 1]
-#     ghat_t <- weight_obj$ghat_t
-#   } else {
-#     weights <- rep(1, nrow(y))
-#     ghat_t <- weights
-#   }
-#   
-#   n <- nrow(X)
-#   L <- ncol(X)
-#   
-#   # initialize values at starting iteration
-#   beta_0 <- chol2inv(chol((t(X) %*% X))) %*% t(X) %*% y[, "status"]
-#   # beta_0 <- solve(t(X) %*% X) %*% t(X) %*% y[, "status"]
-#   sigma_sq_0 <- rep(1, n)
-#   mu_0 <- calc_eta(beta_0, X) |>  
-#     calc_mu()
-#   gprime_0 <- calc_gprime(mu_0)
-#   D_0 <- calc_D(X, gprime_0, sigma_sq_0, weights)
-#   
-#   # Values to update during each iteration
-#   beta_curr <- beta_0
-#   sigma_sq_curr <- sigma_sq_0
-#   mu_curr <- mu_0
-#   gprime_curr <- gprime_0
-#   D_curr <- D_0
-#   Var_est <- matrix(nrow = L, ncol = L)
-#   Var_inv <- matrix(nrow = L, ncol = L)
-#   
-#   diff <- rep(1, L)
-#   it <- 0
-#   while (any(diff > tol) && it <= max_iter) {
-#     it <- it + 1
-#     # print(it)
-#     # print(beta_curr)
-#     
-#     # Update mean and linear predictor
-#     eta_curr <- calc_eta(beta_curr, X)
-#     mu_curr <- calc_mu(eta_curr)  
-#     gprime_curr <- calc_gprime(mu_curr)
-#     
-#     # Update sigma_sq (possibly using kernel smoothing)
-#     sigma_sq_curr <- estimate_sigma_sq(mu_curr,
-#                                        y,
-#                                        "bernoulli") 
-#     
-#     # Update V, D
-#     D_curr <- calc_D(X, gprime_curr, sigma_sq_curr, weights)
-#     
-#     # # Calculate covariance matrix Theta
-#     # I_beta <- calc_I_beta(X, gprime_curr, sigma_sq_curr, weights)
-#     # I_beta_inv <- chol2inv(chol(I_beta))
-#     # Gamma_beta <- calc_Gamma_beta(X, gprime_curr, sigma_sq_curr, weights)
-#     # Gamma_beta_inv <- chol2inv(chol(Gamma_beta))
-#     # 
-#     # Theta <- I_beta %*% Gamma_beta_inv %*% I_beta
-#     # Theta_inv <- chol2inv(chol(Theta))
-# 
-#     # print(Theta_inv)
-#     
-#     ###########
-#     wts <- as.vector(weights * gprime_curr ^ 2 / sigma_sq_curr)
-#     # wts <- c(weights * gprime_curr) # ^ 2 / sigma_sq_curr) # simplifies
-#     # W <- diag(wts)
-#     W <- Diagonal(x = wts)
-#     # print(W)
-#     Var_inv <- t(X) %*% W %*% X
-#     # print(Var_inv)
-#     Var_est <- chol2inv(chol(Var_inv))
-#     
-#     # Update beta
-#     ###########
-#     # Approach 1
-#     # beta_diff <- Theta %*%
-#     # beta_diff <- (Theta_inv / n) %*%
-#     beta_diff <- Var_est %*%
-#       t(D_curr) %*% Diagonal(x = as.vector(1 / sqrt(sigma_sq_curr))) %*% #diag(c(1 / sqrt(sigma_sq_curr))) %*% #Diagonal(x = c(1 / sqrt(sigma_sq_curr))) %*%
-#       (y[, "status"] - mu_curr)
-#     beta <- beta_curr + step * beta_diff
-#     
-#     ############
-#     # Approach 2
-#     # wts_inv <- 1 / wts
-#     # wts_inv[is.infinite(wts_inv)] <- 0
-#     # z_curr <- eta_curr + step * (y[, "status"] - mu_curr) * wts_inv
-#     # beta <- Var_inv %*% t(X) %*% W %*% z_curr
-#     
-#     ############
-#     # Difference
-#     diff <- abs(beta - beta_curr) / beta
-#     # print(diff)
-#     beta_curr <- beta
-#     # print(beta_curr)
-#   }
-#   
-#   rownames(beta_curr) <- colnames(X)
-#   
-#   #############
-#   # If Theta is not used in updates of beta, calculate only once
-#   # Calculate covariance matrix Theta
-#   I_beta <- calc_I_beta(X, gprime_curr, sigma_sq_curr, weights)
-#   I_beta_inv <- chol2inv(chol(I_beta))
-#   Gamma_beta <- calc_Gamma_beta(X, gprime_curr, sigma_sq_curr, weights)
-#   Gamma_beta_inv <- chol2inv(chol(Gamma_beta))
-# 
-#   Theta <- I_beta %*% Gamma_beta_inv %*% I_beta
-#   Theta_inv <- chol2inv(chol(Theta))
-#   
-#   ############
-#   # AIC
-#   aic <- n * log(sum(((y[, "status"] - mu_curr) / 
-#                         sqrt(sigma_sq_curr)) ^ 2 * weights)) + 
-#     2 * L
-#   
-#   ############
-#   results <- list(
-#     "beta" = as.matrix(beta_curr),
-#     "mu" = as.matrix(mu_curr),
-#     "sigma_sq" = as.matrix(sigma_sq_curr),
-#     "Theta" = as.matrix(Theta),
-#     "Var_est" = as.matrix(Var_est),
-#     "weights" = weights,
-#     "ghat_t" = ghat_t,
-#     # "Var_inv" = Var_inv,
-#     # "I_beta" = I_beta,
-#     # "I_beta_inv" = I_beta_inv,
-#     "n_iter" = it,
-#     "aic" = aic,
-#     "fitdata" = list(
-#       "X" = X,
-#       "y" = y
-#     )
-#   )
-# }
-
-# Updated implementation where creation of functional basis given dimension is 
-# done within the function
-fit_cens_fglm <- function(design_matrix, 
+fit_cens_fglm <- function(design_matrix,
                           outcome_matrix,
                           max_iter = 10000,
                           tol = 1e-8,
                           step = 0.1, # todo optimize step
                           weights = TRUE,
-                          dim = 0,
-                          basis_type = "sin",
+                          dis = "bernoulli",
                           verbose = FALSE) {
   
-  if (dim < 1) {
-    # functional predictors are precomputed or not needed
-    print("")
+  if (dis == "bernoulli") {
+    simplify_expression = TRUE
   } else {
-    # functional predictors need to be computed given functional basis type and dimension
-    print("")
+    simplify_expression = FALSE
   }
   
   X <- as.matrix(design_matrix)
@@ -325,7 +167,7 @@ fit_cens_fglm <- function(design_matrix,
     print("weights")
     print(summary(weights))
   }
-
+  
   n <- nrow(X)
   L <- ncol(X)
   
@@ -335,7 +177,7 @@ fit_cens_fglm <- function(design_matrix,
   eta_0 <- calc_eta(beta_0, X)
   mu_0 <- calc_mu(eta_0)
   gprime_0 <- calc_gprime(mu_0)
-  D_0 <- calc_D(X, gprime_0, sigma_sq_0, weights)
+  D_0 <- calc_D(X, gprime_0, sigma_sq_0, weights, simplify_expression)
   
   # Values to update during each iteration
   beta_curr <- beta_0
@@ -368,7 +210,7 @@ fit_cens_fglm <- function(design_matrix,
                                        "bernoulli") 
     
     # Update V, D
-    D_curr <- calc_D(X, gprime_curr, sigma_sq_curr, weights)
+    D_curr <- calc_D(X, gprime_curr, sigma_sq_curr, weights, simplify_expression)
     
     # # Calculate covariance matrix Theta
     # I_beta <- calc_I_beta(X, gprime_curr, sigma_sq_curr, weights)
@@ -378,7 +220,7 @@ fit_cens_fglm <- function(design_matrix,
     # 
     # Theta <- I_beta %*% Gamma_beta_inv %*% I_beta
     # Theta_inv <- chol2inv(chol(Theta))
-
+    
     # print(Theta_inv)
     
     
@@ -408,7 +250,12 @@ fit_cens_fglm <- function(design_matrix,
     
     ###########
     # wts <- as.vector(weights * gprime_curr ^ 2 / sigma_sq_curr)
-    wts <- as.vector(weights * gprime_curr) # ^ 2 / sigma_sq_curr) # simplifies
+    if (simplify_expression) {
+      wts <- as.vector(weights * gprime_curr)
+    } else {
+      wts <- as.vector(weights * gprime_curr^ 2 / sigma_sq_curr)
+    }
+    # wts <- as.vector(weights * gprime_curr) # ^ 2 / sigma_sq_curr) # simplifies
     # print(summary(as.vector(sigma_sq_curr)))
     # print(summary(wts))
     
@@ -430,7 +277,7 @@ fit_cens_fglm <- function(design_matrix,
       t(D_curr) %*% Diagonal(x = as.vector(1 / sqrt(sigma_sq_curr))) %*%
       (y[, "status"] - mu_curr)
     beta <- beta_curr + step * beta_diff
-
+    
     ############
     # Approach 2
     # wts_inv <- 1 / wts
@@ -474,6 +321,251 @@ fit_cens_fglm <- function(design_matrix,
     "Var_est" = as.matrix(Var_est),
     "weights" = weights,
     "ghat_t" = ghat_t,
+    # "Var_inv" = Var_inv,
+    # "I_beta" = I_beta,
+    # "I_beta_inv" = I_beta_inv,
+    "n_iter" = it,
+    "aic" = aic,
+    "fitdata" = list(
+      "X" = X,
+      "y" = y
+    )
+  )
+}
+
+################################################################################
+# Updated implementation where creation of functional basis given dimension is 
+# done within the function
+fit_cens_fglm.with_basis <- function(scalar_design_matrix, 
+                                     functional_design_matrix,
+                                     outcome_matrix,
+                                     max_iter = 10000,
+                                     tol = 1e-8,
+                                     step = 0.1, # todo optimize step
+                                     weights = TRUE,
+                                     func_dim = 0,
+                                     dis = "bernoulli",
+                                     basis_type = "sin",
+                                     verbose = FALSE) {
+  #############
+  # PARAMS:
+  # scalar_design_matrix: one column per scalar predictor, with or without intercept
+  # functional_design_matrix: functional data in long format with equally-spaced times
+  #     and cols `time` and `value`
+  # outcome_matrix: needs a `status` column. If using IPCW, also need `eventtime`, 
+  #     `cens_status`, and `min_time` cols
+  #############
+  
+  # Determine whether to simplify expressions, depends on link function
+  if (dis == "bernoulli") {
+    simplify_expression = TRUE
+  } else {
+    simplify_expression = FALSE
+  }
+  
+  # If func_dim >= 1, then functional data needs to be processed
+  if (func_dim < 1) {
+    X <- as.matrix(scalar_design_matrix)
+    f_basis = NA
+    # functional predictors are precomputed or not needed
+  } else {
+    # functional predictors need to be computed given functional basis type and dimension
+    f_basis <- create_basis(func_dim, 
+                            unique(functional_design_matrix$time),
+                            basis_type)
+    f_preds <- process_functional_data(functional_design_matrix$ID,
+                                       functional_design_matrix$time,
+                                       functional_design_matrix$value,
+                                       f_basis)
+    X <- as.matrix(
+      cbind(
+        scalar_design_matrix,
+        f_preds
+      )
+    )
+  }
+  
+  # y needs "status", "eventtime", "cens_status", "min_time" cols
+  y <- as.matrix(outcome_matrix) 
+  
+  if (weights) {
+    # Estimate KM 
+    missing_rows <- is.na(y[, "eventtime"])
+    X <- X[!missing_rows, ]
+    y <- y[!missing_rows, ]
+    
+    km_est <- prodlim(Hist(eventtime, cens_status) ~ 1, 
+                      data = as.data.frame(y))
+    weight_obj <- calc_ipc_weights(km_est,
+                                   y[, "cens_status"],
+                                   y[, "min_time"])
+    weights <- weight_obj$weights #[, 1]
+    ghat_t <- weight_obj$ghat_t
+  } else {
+    weights <- rep(1, nrow(y))
+    ghat_t <- weights
+  }
+  
+  if (verbose) {
+    print("weights")
+    print(summary(weights))
+  }
+  
+  n <- nrow(X)
+  npred <- ncol(X)
+  
+  # initialize values at starting iteration
+  beta_0 <- chol2inv(chol((t(X) %*% X))) %*% t(X) %*% y[, "status"]
+  sigma_sq_0 <- rep(1, n)
+  eta_0 <- calc_eta(beta_0, X)
+  mu_0 <- calc_mu(eta_0)
+  gprime_0 <- calc_gprime(mu_0)
+  D_0 <- calc_D(X, gprime_0, sigma_sq_0, weights, simplify_expression)
+  
+  # Values to update during each iteration
+  beta_curr <- beta_0
+  sigma_sq_curr <- sigma_sq_0
+  eta_curr <- eta_0
+  mu_curr <- mu_0
+  gprime_curr <- gprime_0
+  D_curr <- D_0
+  Var_est <- matrix(nrow = npred, ncol = npred)
+  Var_inv <- matrix(nrow = npred, ncol = npred)
+  
+  diff <- rep(1, npred)
+  it <- 0
+  while (any(diff > tol) && it <= max_iter) {
+    # check eta distribution
+    it <- it + 1
+    # print(it)
+    
+    
+    # Update mean and linear predictor
+    eta_curr <- calc_eta(beta_curr, X)
+    # print(summary(as.vector(eta_curr)))
+    # eta_curr <- pmin(pmax(eta_curr, -50), 50)
+    mu_curr <- calc_mu(eta_curr)  
+    gprime_curr <- calc_gprime(mu_curr)
+    
+    # Update sigma_sq (possibly using kernel smoothing)
+    sigma_sq_curr <- estimate_sigma_sq(mu_curr,
+                                       y,
+                                       "bernoulli") 
+    
+    # Update V, D
+    D_curr <- calc_D(X, gprime_curr, sigma_sq_curr, weights, simplify_expression)
+    
+    # # Calculate covariance matrix Theta
+    # I_beta <- calc_I_beta(X, gprime_curr, sigma_sq_curr, weights)
+    # I_beta_inv <- chol2inv(chol(I_beta))
+    # Gamma_beta <- calc_Gamma_beta(X, gprime_curr, sigma_sq_curr, weights)
+    # Gamma_beta_inv <- chol2inv(chol(Gamma_beta))
+    # 
+    # Theta <- I_beta %*% Gamma_beta_inv %*% I_beta
+    # Theta_inv <- chol2inv(chol(Theta))
+    
+    # print(Theta_inv)
+    
+    
+    if (verbose) {
+      print(it)
+      print("beta")
+      print(beta_curr)
+      print('mu')
+      print(summary(as.vector(mu_curr)))
+      print('gprime')
+      print(summary(as.vector(gprime_curr)))
+      
+      
+      # print(gprime_curr[1:5, ])
+      # print(sigma_sq_curr[1:5, ])
+      # print(weights[1:5])
+      
+      # print(
+      #   bind_cols(
+      #   mu = as.vector(mu_curr),
+      #   status = y[, "status"]
+      # ) |> 
+      #   ggplot() +
+      #   geom_point(aes(x = mu, y = status))
+      # )
+    }
+    
+    ###########
+    # wts <- as.vector(weights * gprime_curr ^ 2 / sigma_sq_curr)
+    if (simplify_expression) {
+      wts <- as.vector(weights * gprime_curr)
+    } else {
+      wts <- as.vector(weights * gprime_curr^ 2 / sigma_sq_curr)
+    }
+    # wts <- as.vector(weights * gprime_curr) # ^ 2 / sigma_sq_curr) # simplifies
+    # print(summary(as.vector(sigma_sq_curr)))
+    # print(summary(wts))
+    
+    W <- Diagonal(x = wts)
+    # print(W)
+    Var_inv <- t(X) %*% W %*% X
+    # print(Var_inv)
+    Var_est <- chol2inv(chol(Var_inv))
+    
+    # Update beta
+    ###########
+    # Approach 1
+    # beta_diff <- Theta %*%
+    # beta_diff <- (Theta_inv / n) %*%          # should be same as Var_est
+    # beta_diff <- Gamma_beta_inv %*%
+    # beta_diff <- n * I_beta_inv %*%
+    # beta_diff <- (1 / n) * Var_est %*%        # always takes max iterations
+    beta_diff <- Var_est %*%
+      t(D_curr) %*% Diagonal(x = as.vector(1 / sqrt(sigma_sq_curr))) %*%
+      (y[, "status"] - mu_curr)
+    beta <- beta_curr + step * beta_diff
+    
+    ############
+    # Approach 2
+    # wts_inv <- 1 / wts
+    # wts_inv[is.infinite(wts_inv)] <- 0
+    # z_curr <- eta_curr + step * (y[, "status"] - mu_curr) * wts_inv
+    # beta <- Var_inv %*% t(X) %*% W %*% z_curr
+    
+    ############
+    # Difference
+    diff <- abs(beta - beta_curr) / beta
+    # print(diff)
+    beta_curr <- beta
+    # print(beta_curr)
+  }
+  
+  rownames(beta_curr) <- colnames(X)
+  
+  #############
+  # If Theta is not used in updates of beta, calculate only once
+  # Calculate covariance matrix Theta
+  I_beta <- calc_I_beta(X, gprime_curr, sigma_sq_curr, weights)
+  I_beta_inv <- chol2inv(chol(I_beta))
+  Gamma_beta <- calc_Gamma_beta(X, gprime_curr, sigma_sq_curr, weights)
+  Gamma_beta_inv <- chol2inv(chol(Gamma_beta))
+  
+  Theta <- I_beta %*% Gamma_beta_inv %*% I_beta
+  Theta_inv <- chol2inv(chol(Theta))
+  
+  ############
+  # AIC
+  aic <- n * log(sum(((y[, "status"] - mu_curr) / 
+                        sqrt(sigma_sq_curr)) ^ 2 * weights)) + 
+    2 * npred
+  
+  ############
+  results <- list(
+    "coef" = as.matrix(beta_curr),
+    "beta_t" = NA,
+    "mu" = as.matrix(mu_curr),
+    "sigma_sq" = as.matrix(sigma_sq_curr),
+    "Theta" = as.matrix(Theta),
+    "Var_est" = as.matrix(Var_est),
+    "weights" = weights,
+    "ghat_t" = ghat_t,
+    "f_basis" = f_basis,
     # "Var_inv" = Var_inv,
     # "I_beta" = I_beta,
     # "I_beta_inv" = I_beta_inv,
