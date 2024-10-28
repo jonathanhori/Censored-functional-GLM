@@ -1328,6 +1328,11 @@ saveRDS(data_list.binom, "mueller_data_binom.rds")
 ```
 
 ```{r}
+data_list.binom <- readRDS("mueller_data_binom.rds")
+```
+
+
+```{r}
 lapply(data_list.binom,
        function(dat) dat$y$status |> mean()) |> 
   unlist() |> 
@@ -1337,7 +1342,7 @@ lapply(data_list.binom,
 
 ### Fit models
 
-```{r}
+```{r, eval = F}
 est_list.binom <- lapply(
   1:k,
   function(i) {
@@ -1362,6 +1367,11 @@ est_list.binom <- lapply(
 )
 
 saveRDS(est_list.binom, "mueller_ests_binom.rds")
+```
+
+
+```{r}
+est_list.binom <- readRDS("mueller_ests_binom.rds")
 ```
 
 ### Bias in parameters
