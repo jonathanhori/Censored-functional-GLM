@@ -240,7 +240,7 @@ simulate_binomial_outcomes <- function(n, data, betas_real) {
   eta <- as.matrix(data) %*% betas_real
   p <- calc_mu(eta)
   outcome <- rbinom(n, 1, p)
-  return(outcome)
+  return(data.frame(status = outcome))
 }
 
 simulate_binomial_datasets <- function(num, n, betas_real) {

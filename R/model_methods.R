@@ -316,7 +316,7 @@ fit_cens_fglm <- function(design_matrix,
   
   ############
   results <- list(
-    "beta" = as.matrix(beta_curr),
+    "coef" = as.matrix(beta_curr),
     "mu" = as.matrix(mu_curr),
     "sigma_sq" = as.matrix(sigma_sq_curr),
     "Theta" = as.matrix(Theta),
@@ -607,12 +607,15 @@ predict_fglm <- function(object,
 
 confint_fglm <- function(object, 
                          parm = "beta",
-                         # func_basis = NA,
+                         func_basis = NA,
                          level = 0.95) {
   Theta <- object$Theta
   X <- object$fitdata$X
   betahat <- object$coef
-  func_basis <- object$f_basis
+  if (all(is.na(func_basis)) & parm == "beta") {
+    func_basis <- object$f_basis
+  }
+  
   
   nfunc <- ncol(func_basis)
   npred <- ncol(X)
