@@ -267,6 +267,8 @@ data.frame(
 
 With the specified values of $\beta_j$, we should have that the true value for the functional decomposition is 3. As noted in Müller, this value should be able to minimize the AIC of the fitted models.
 
+### For binomial outcomes
+
 ```{r}
 # Process functional predictors given p
 data <- fdata$X
@@ -693,12 +695,12 @@ beta_sim
 ```
 
 
-```{r}
+```{r, eval = F}
 ###########################
 # Simulate true X(t), Z, status given real betas and true basis dimension
 set.seed(123)
 
-scales <- c(0.005, 0.5)
+scales <- c(0.005, 0.05, 0.5)
 cens_scale <- c(0.1, 0.5)
 # data_list.tte1 <- data_list.tte
 
@@ -739,7 +741,8 @@ data_list.tte <- map2(
           dat, 
           shape = 1.5, 
           scale = scale,
-          cens_exp_rate = cens_scale
+          cens_exp_rate = cens_scale,
+          time_cutoff = t0
         ) |> 
           mutate(min_time = pmin(eventtime, rep(t0, times = nrow(dat))))
         
@@ -761,64 +764,84 @@ data_list.tte <- map2(
     )
   }
 )
+
+saveRDS(data_list.tte, "grid_mueller_data_func.rds")
 ```
 
 
 
-```{r, echo = F}
-# data_list.tte <- lapply(
-#   1:k,
-#   function(x) {
-#     # Generate X(t)
-#     func_data <- simulate_functional_dataset(n,
-#                                 p_sim,
-#                                 times,
-#                                 func_basis_sim#,
-#                                 # c(beta_0, func_beta_real),
-#                                 # "binomial"
-#     )
-#     
-#     # Generate Z
-#     scalar_data <- simulate_binomial_dataset(n)
-#     
-#     dat <- cbind(
-#       intercept = rep(1, ncol(func_data$epsilon)),
-#       scalar_data,
-#       func_data$epsilon
-#     ) |> 
-#       select(-any_of(c("id", "ID")))
-#     # print(dat)
-#     
-#     # Generate T, y
-#     outcomes <- sim_surv_outcomes(
-#       beta_sim, 
-#       dat, 
-#       shape = 1.5, 
-#       scale = 0.005,
-#       cens_exp_rate = 0.005
-#     ) |> 
-#       mutate(min_time = pmin(eventtime, rep(t0, times = nrow(dat))))
-#     
-#     return(
-#       list(
-#         X = func_data$X,
-#         Z = scalar_data,
-#         y = outcomes
-#       )
-#     )
-#   }
-# )
+```{r, echo = F, eval = F}
+data_list.tte <- lapply(
+  1:1,
+  function(x) {
+    # Generate X(t)
+    func_data <- simulate_functional_dataset(n,
+                                p_sim,
+                                times,
+                                func_basis_sim#,
+                                # c(beta_0, func_beta_real),
+                                # "binomial"
+    )
+
+    # Generate Z
+    scalar_data <- simulate_binomial_dataset(n)
+
+    dat <- cbind(
+      intercept = rep(1, ncol(func_data$epsilon)),
+      scalar_data,
+      func_data$epsilon
+    ) |>
+      select(-any_of(c("id", "ID")))
+    # print(dat)
+
+    # Generate T, y
+    outcomes <- sim_surv_outcomes(
+      beta_sim,
+      dat,
+      shape = 1.5,
+      scale = 0.005,
+      cens_exp_rate = 0.005,
+      time_cutoff = 5
+    ) |>
+      mutate(min_time = pmin(eventtime, rep(t0, times = nrow(dat))))
+
+    return(
+      list(
+        X = func_data$X,
+        epsilon = func_data$epsilon,
+        Z = scalar_data,
+        y = outcomes
+      )
+    )
+  }
+)
+
+data_list.tte[[1]]$y #|> 
+  filter(old_cens_status != cens_status)
 
 # data_list.binom[[1]]
 # data_list[[1]]
+
+
+data_list.tte[[1]]$X |> 
+  ggplot() +
+  geom_smooth(aes(x = time, y = value))
+
+data_list.tte[[1]]$epsilon |> colMeans()
+```
+
+```{r, echo = F}
+data_list.tte <- readRDS("grid_mueller_data_func.rds")
 ```
 
 
 ```{r}
+# data_list.tte[[1]]$cens_scale
+
 summary_list <- lapply(data_list.tte,
        function(x) {
          print(paste0("Scale: ", x$scale))
-         print(paste0("Cens_scale: ", x$cens_csale))
+         print(paste0("Cens_scale: ", x$cens_scale))
          
          rbind(
            status = 
@@ -838,77 +861,89 @@ summary_list <- lapply(data_list.tte,
              summary()
          ) |> print()
        })
+
 ```
 
 
 ### Fit models
 
-PROBLEM when using IPCW: Variance issue with positive definiteness
 
-Original example. Not causing problems anymore?
-```{r, eval = F}
+```{r, echo = Feval = F}
+
+# PROBLEM when using IPCW: Variance issue with positive definiteness
+# 
+# Original example. Not causing problems anymore?
+# 
 # `error in evaluating the argument 'x' in selecting a method for function 'chol2inv': 
 # LAPACK routine 'dpotrf': leading principal minor of order 1 is not positive`
 
 # data_list.tte[[1]]$data[[i]]$
-# est_list.tte_example <- lapply(
-#              1:1,
-#              function(i) {
-#                # Simulate data
-#                fdata <- data_list.tte[[1]]$data[[i]]
-#                
-#                # fpreds <- process_functional_data(fdata$X$ID,
-#                #                                   fdata$X$time,
-#                #                                   fdata$X$value,
-#                #                                   func_basis_0)
-#                
-#                func_table <- fdata$X
-#                scalar_data <- cbind(
-#                  intercept = rep(1, nrow(fdata$Z)),
-#                  fdata$Z |> select(-ID),
-#                )
-#                # return(mod_data)
-#                
-#                # mod_results <- fit_cens_fglm(
-#                #   mod_data,
-#                #   fdata$y,
-#                #   step = 0.1,
-#                #   weights = FALSE
-#                # )
-#                
-#                mod_results <- fit_cens_fglm.with_basis(
-#                  scalar_design_matrix = scalar_data, 
-#                  functional_design_matrix = fdata$X,
-#                  outcome_matrix = fdata$y,
-#                  weights = TRUE,
-#                  func_dim = p0
-#                )
-#                
-#                
-#                return(mod_results)
-#              }
-#            )
-# 
-# est_list.tte_example[[1]]$beta
-
-
 est_list.tte_example <- lapply(
              1:1,
              function(i) {
                # Simulate data
                fdata <- data_list.tte[[1]]$data[[i]]
+
+               fpreds <- process_functional_data(fdata$X$ID,
+                                                 fdata$X$time,
+                                                 fdata$X$value,
+                                                 func_basis_0)
+
+               # func_table <- fdata$X
+               mod_data <- cbind(
+                 intercept = rep(1, nrow(fdata$Z)),
+                 fdata$Z |> select(-ID),
+                 fpreds |> select(-id)
+               )
+               # return(mod_data)
+
+               mod_results <- fit_cens_fglm(
+                 mod_data,
+                 fdata$y,
+                 step = 0.1,
+                 weights = TRUE,
+                 verbose = TRUE
+               )
+
+               # mod_results <- fit_cens_fglm.with_basis(
+               #   scalar_design_matrix = scalar_data,
+               #   functional_design_matrix = fdata$X,
+               #   outcome_matrix = fdata$y,
+               #   weights = TRUE,
+               #   func_dim = p0
+               # )
+
+
+               return(mod_results)
+             }
+           )
+est_list.tte_example[[1]]$beta
+```
+
+
+```{r, echo = F, eval = F}
+# est_list.tte_example[[1]]$beta
+data_list.tte[[1]]
+# i = 1
+est_list.tte_example <- lapply(
+             1:1,
+             function(i) {
+               # Simulate data
+               fdata <- data_list.tte[[1]]
+               # fdata <- data_list.tte[[1]]$data[[i]]
               
                scalar_data <- cbind(
                  intercept = rep(1, nrow(fdata$Z)),
-                 fdata$Z |> select(-ID),
+                 fdata$Z |> select(-ID)
                )
 
                mod_results <- fit_cens_fglm.with_basis(
                  scalar_design_matrix = scalar_data, 
                  functional_design_matrix = fdata$X,
                  outcome_matrix = fdata$y,
-                 weights = TRUE,
-                 func_dim = p0
+                 use_weights = TRUE,
+                 func_dim = p0,
+                 verbose = TRUE
                )
                
                
@@ -916,68 +951,111 @@ est_list.tte_example <- lapply(
              }
            )
 
-est_list.tte_example[[1]]$beta
+#######################
+fdata <- data_list.tte[[1]]
+               
+fpreds <- process_functional_data(fdata$X$ID,
+                                 fdata$X$time,
+                                 fdata$X$value,
+                                 func_basis_0)
+
+
+# return(fpreds)
+mod_data <- cbind(
+ intercept = rep(1, nrow(fpreds)),
+ fdata$Z |> select(-ID),
+ fpreds |> select(-id)
+)
+
+preds <- 1 / (1 + exp(-as.matrix(mod_data) %*% beta_sim[1:7]))
+filt <- as.vector(preds < 0.9)
+               # return(mod_data)
+
+mod_data[filt, ]
+mod_data$y
+               
+mod_results <- fit_cens_fglm(
+ mod_data[filt, ],
+ fdata$y[filt, ],
+ step = 0.1,
+ weights = TRUE,
+ verbose = TRUE
+)
+
+mod_results$beta
+
+
+est_list.tte_example_noweight[[1]]$coef
+est_list.tte_example[[1]]$coef
+est_list.tte_example[[1]]$n_iter
 ```
 
 
 Fit models for scale grid
 
-```{r, eval = T}
-# data_list.binom[[1]]$y |>
-#   select("cens_status") |>
-#   summary()
+```{r, eval = F}
+# data_list.tte[[1]]$data[[1]]$y |> 
+#   filter(weight_numerator != 1 - cens_status)
+
 
 system.time(
   grid_est_list.tte <- lapply(data_list.tte,
          function(x) {
+           print(paste0("scale ", x$scale))
+           print(paste0("cens_scale ", x$cens_scale))
+           
            est_list.tte <- lapply(
              1:k,
              function(i) {
-               # Simulate data
-               fdata <- x$data[[i]]
+               data_for_params <- x$data[[i]]
                
-               fpreds <- process_functional_data(fdata$X$ID,
-                                                 fdata$X$time,
-                                                 fdata$X$value,
-                                                 func_basis_0)
-               
-               
-               # return(fpreds)
-               mod_data <- cbind(
-                 intercept = rep(1, nrow(fpreds)),
-                 fdata$Z |> select(-ID),
-                 fpreds |> select(-id)
+               scalar_data <- cbind(
+                 intercept = rep(1, nrow(data_for_params$Z)),
+                 data_for_params$Z |> select(-ID)
                )
-               # return(mod_data)
-               
-               mod_results <- fit_cens_fglm(
-                 mod_data,
-                 fdata$y,
-                 step = 0.1,
-                 weights = FALSE
+              
+               mod_results <- fit_cens_fglm.with_basis(
+                 scalar_design_matrix = scalar_data, 
+                 functional_design_matrix = data_for_params$X,
+                 outcome_matrix = data_for_params$y,
+                 use_weights = TRUE,
+                 func_dim = p0,
+                 verbose = FALSE
                )
-               
                
                return(mod_results)
              }
            )
+           saveRDS(est_list.tte,
+                   paste0("grid_mueller_ests_scale", x$scale, 
+                          "_censscale", x$cens_scale, 
+                          ".rds"))
          }
   )
 )
 
-
 saveRDS(grid_est_list.tte, "grid_mueller_ests_func.rds")
-
-# est_list.tte[[1]]$beta
 
 ```
 
 ```{r}
 # est_list.binom <- readRDS("mueller_ests_func.rds")
 # grid_est_list.tte <- readRDS("grid_mueller_ests_func.rds")
+list.files(pattern = "grid_mueller_ests_scale")
+
+
+grid_est_list.tte <- rbind(
+  readRDS()
+)
 ```
 
+```{r}
+grid_est_list.tte[[1]][[1]]$Var_est
+grid_est_list.tte[[1]][[1]]$Theta 
 
+```
+
+### Bias in parameters
 ```{r}
 # names(beta_sim)
 bias_frame_grid <- data.frame()

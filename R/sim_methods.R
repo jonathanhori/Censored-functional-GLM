@@ -24,41 +24,62 @@ sim_surv_outcomes <- function(betas_real, data,
   # time_cens <- weib_time(eta, shape, scale + cens_scale_diff)[, 1]
   # print(times_actual)
   
-  if (cens_method == "None") {
-    print("No censoring applied, time_obs = times_actual")
-    time_cens <- rep(time_cutoff, n)
-    time_obs <- times_actual
-    
-    status <- as.numeric(times_actual <= time_cutoff)
-    cens_status <- as.numeric(time_max <= times_actual)
-    
-  } else if (cens_method == "random") {
+  # if (cens_method == "None") {
+  #   print("No censoring applied, time_obs = times_actual")
+  #   time_cens <- rep(time_cutoff, n)
+  #   time_obs <- times_actual
+  #   
+  #   status <- as.numeric(times_actual <= time_cutoff)
+  #   cens_status <- as.numeric(time_max <= times_actual)
+  #   
+  # } else 
+  if (cens_method == "random") {
     time_cens <- rexp(n, rate = cens_exp_rate)
     # time_cens <- pmax(times_actual, time_cens)
     time_obs <- pmin(times_actual, time_cens)
     
-    status <- as.numeric(times_actual <= time_cutoff & 
-                           times_actual <= time_cens) # ensure uncensored
-    cens_status <- as.numeric(time_cens <= times_actual & 
+    
+    # status <- as.numeric(times_actual <= time_cutoff & 
+    #                        times_actual <= time_cens) # ensure uncensored
+    # 
+    cens_status <- as.numeric(time_cens <= times_actual &
                                 time_cens <= time_cutoff)
     
-  } else if (cens_method == "fixed") {
-    time_cens <- rep(time_cutoff, n)
-    time_obs <- pmin(times_actual, time_cens)
+
+    outcome_observed <- as.numeric(times_actual <= time_cens)
+    # cens_status <- 1 - outcome_observed
     
-    status <- as.numeric(times_actual <= time_cutoff)
-    cens_status <- as.numeric(time_max <= times_actual)
+    observed_time_by_t0 <- pmin(times_actual, time_cutoff)
     
-  } else {
-    print("Censoring not supported")
-  }
+    weight_numerator <- as.numeric(observed_time_by_t0 <= time_cens)
+    
+    status <- as.numeric(time_obs <= time_cutoff,
+                         outcome_observed == 1)
+    # uncensored_with_event <- as.numeric(times_actual <= time_cens,
+    #                                 time_cutoff <= time_cens
+    
+    
+  } 
+  # else if (cens_method == "fixed") {
+  #   time_cens <- rep(time_cutoff, n)
+  #   time_obs <- pmin(times_actual, time_cens)
+  #   
+  #   status <- as.numeric(times_actual <= time_cutoff)
+  #   cens_status <- as.numeric(time_max <= times_actual)
+  #   
+  # } else {
+  #   print("Censoring not supported")
+  # }
   
   bind_cols(id = 1:n,
             eventtime = time_obs,
-            # realtime = times_actual,
+            realtime = times_actual,
             # censtime = time_cens,
             status = status,
-            cens_status = cens_status)
+            # old_cens_status = old_cens_status,
+            cens_status = cens_status,
+            outcome_observed = outcome_observed,
+            weight_numerator = weight_numerator)
 }
 
 simulate_functional_outcomes <- function(num, data, betas_real,
@@ -204,7 +225,6 @@ simulate_binomial_dataset <- function(n) {
   
   mod_data <- bind_cols(
     ID = 1:n,
-    # intercept = rep(1, n),
     x1 = x1,
     x2 = x2,
     x3 = x3

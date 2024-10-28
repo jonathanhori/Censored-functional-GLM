@@ -9,6 +9,7 @@ calc_ipc_weights <- function(cens_dist_estimator,
                     type = "surv")
   list(
     "weights" = (1 - cens_status_col) / ghat_t,
+    # "weights" = cens_status_col / ghat_t,
     "ghat_t" = ghat_t
   )
 }
@@ -58,11 +59,12 @@ calc_D <- function(data_matrix,
   # print(length(weights))
   # wts <- gprime / sqrt(sigma_sq) * weights
   if (simplify_expression) {
-    wts <- as.vector(sqrt(gprime) * weights)
+    wts <- as.vector(sqrt(gprime) * as.vector(weights))
   } else {
     wts <- as.vector(gprime / sqrt(sigma_sq) * weights)
   }
   
+  # print(length(wts))
   data_matrix * rep(wts, times = ncol(data_matrix))
   
   # Alternate approaches below much slower
@@ -342,7 +344,7 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix,
                                      max_iter = 10000,
                                      tol = 1e-8,
                                      step = 0.1, # todo optimize step
-                                     weights = TRUE,
+                                     use_weights = TRUE,
                                      func_dim = 0,
                                      dis = "bernoulli",
                                      basis_type = "sin",
@@ -370,8 +372,9 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix,
     # functional predictors are precomputed or not needed
   } else {
     # functional predictors need to be computed given functional basis type and dimension
+    f_times <- unique(functional_design_matrix$time)
     f_basis <- create_basis(func_dim, 
-                            unique(functional_design_matrix$time),
+                            f_times,
                             basis_type)
     f_preds <- process_functional_data(functional_design_matrix$ID,
                                        functional_design_matrix$time,
@@ -380,7 +383,7 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix,
     X <- as.matrix(
       cbind(
         scalar_design_matrix,
-        f_preds
+        f_preds |> select(-id)
       )
     )
   }
@@ -388,7 +391,7 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix,
   # y needs "status", "eventtime", "cens_status", "min_time" cols
   y <- as.matrix(outcome_matrix) 
   
-  if (weights) {
+  if (use_weights) {
     # Estimate KM 
     missing_rows <- is.na(y[, "eventtime"])
     X <- X[!missing_rows, ]
@@ -398,6 +401,7 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix,
                       data = as.data.frame(y))
     weight_obj <- calc_ipc_weights(km_est,
                                    y[, "cens_status"],
+                                   # y[, "weight_numerator"],
                                    y[, "min_time"])
     weights <- weight_obj$weights #[, 1]
     ghat_t <- weight_obj$ghat_t
@@ -442,7 +446,6 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix,
     
     # Update mean and linear predictor
     eta_curr <- calc_eta(beta_curr, X)
-    # print(summary(as.vector(eta_curr)))
     # eta_curr <- pmin(pmax(eta_curr, -50), 50)
     mu_curr <- calc_mu(eta_curr)  
     gprime_curr <- calc_gprime(mu_curr)
@@ -475,6 +478,8 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix,
       print(summary(as.vector(mu_curr)))
       print('gprime')
       print(summary(as.vector(gprime_curr)))
+      print("eta")
+      print(summary(as.vector(eta_curr)))
       
       
       # print(gprime_curr[1:5, ])
@@ -496,15 +501,17 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix,
     if (simplify_expression) {
       wts <- as.vector(weights * gprime_curr)
     } else {
-      wts <- as.vector(weights * gprime_curr^ 2 / sigma_sq_curr)
+      wts <- as.vector(weights * gprime_curr ^ 2 / sigma_sq_curr)
     }
     # wts <- as.vector(weights * gprime_curr) # ^ 2 / sigma_sq_curr) # simplifies
     # print(summary(as.vector(sigma_sq_curr)))
+    # print("wts")
     # print(summary(wts))
     
     W <- Diagonal(x = wts)
     # print(W)
     Var_inv <- t(X) %*% W %*% X
+    # Var_inv <- t(D_curr) %*% D_curr
     # print(Var_inv)
     Var_est <- chol2inv(chol(Var_inv))
     
@@ -518,7 +525,7 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix,
     # beta_diff <- (1 / n) * Var_est %*%        # always takes max iterations
     beta_diff <- Var_est %*%
       t(D_curr) %*% Diagonal(x = as.vector(1 / sqrt(sigma_sq_curr))) %*%
-      (y[, "status"] - mu_curr)
+      (y[, "status"] - mu_curr) 
     beta <- beta_curr + step * beta_diff
     
     ############
@@ -550,6 +557,17 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix,
   Theta_inv <- chol2inv(chol(Theta))
   
   ############
+  # Beta+t
+  if (func_dim > 0) {
+    beta_t <- bind_cols(
+      times = f_times,
+      beta = f_basis %*% beta_curr[(npred - func_dim + 1):npred]
+    )
+  } else {
+    beta_t = NA
+  }
+  
+  ############
   # AIC
   aic <- n * log(sum(((y[, "status"] - mu_curr) / 
                         sqrt(sigma_sq_curr)) ^ 2 * weights)) + 
@@ -558,7 +576,7 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix,
   ############
   results <- list(
     "coef" = as.matrix(beta_curr),
-    "beta_t" = NA,
+    "beta_t" = beta_t,
     "mu" = as.matrix(mu_curr),
     "sigma_sq" = as.matrix(sigma_sq_curr),
     "Theta" = as.matrix(Theta),
