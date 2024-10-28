@@ -601,18 +601,20 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix,
 ################################################################################
 predict_fglm <- function(object,
                          newdata) {
-  calc_mu(as.matrix(newdata) %*% as.vector(object$beta))
+  calc_mu(as.matrix(newdata) %*% as.vector(object$coef))
 }
 
 
 confint_fglm <- function(object, 
                          parm = "beta",
-                         func_basis = NA,
+                         # func_basis = NA,
                          level = 0.95) {
   Theta <- object$Theta
   X <- object$fitdata$X
-  betahat <- object$beta
+  betahat <- object$coef
+  func_basis <- object$f_basis
   
+  nfunc <- ncol(func_basis)
   npred <- ncol(X)
   n <- nrow(X)
   
@@ -642,17 +644,17 @@ confint_fglm <- function(object,
       "upper" =  etahat + sqrt(c_alpha * rowSums(summand))
     )
   } else if (parm == "beta") {
-    betahat <- object$beta
+    # betahat <- object$beta
     
-    nfunc <- ncol(func_basis)
-    nparm <- length(object$beta)
+    # nparm <- length(object$beta)
     
     basis_mat <- cbind(
       matrix(0, nrow = nrow(func_basis), ncol = npred - ncol(func_basis)),
       func_basis
     )
     
-    beta_t_hat <- func_basis %*% object$beta[(nparm - nfunc + 1):nparm]
+    # beta_t_hat <- object$beta_t
+    beta_t_hat <- func_basis %*% betahat[(npred - nfunc + 1):npred]
     
     
     omega_star_squared <- (basis_mat %*% decomp$vectors) ^ 2
