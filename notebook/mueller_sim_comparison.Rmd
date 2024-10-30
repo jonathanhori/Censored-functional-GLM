@@ -53,7 +53,7 @@ set.seed(123)
 
 This notebook compares baseline Müller simulation results with and without custom code to fit the model. The output below uses the `geegglm` function to fit the model. 
 
-## Simulation
+## Simulation setup
 
 **Functional predictors and coefficients**
 
@@ -65,44 +65,16 @@ Follow the approach from Müller & Stadtmüller (2005). With $p_0 = 20$, $t = [0
 4. Determine scalar coefficients $\beta = [1, 1, 0.5, 0.33, 0, \cdots, 0]$. I.e. $\beta_0 = 1, \beta_j = 1/j, \ 1\leq j\leq 3, \beta_j = 0, \ j > 3$
 5. Calculate $\beta(t) = \sum_{j = 1}^{20} \beta_j \rho_j(t)$
 
-**Scalar predictors**
 
-Three scalar predictors are simulated:
 
-$$
-X_1 \sim Bern(0.75) \\
-X_2 \sim Bern(0.1) \\
-X_3 \sim N(0, 1)
-$$
-
-The coefficients for these predictors are $[0.5, -0.2, 0.2]$
-
-Across scalar and functional predictors, the final coefficients to recover are $\beta_{0:6} = [1, 0.5, -0.2, 0.2, 1, 0.5, 0.33]$ with functional expansion having dimension 3.
-
-Either bernoulli or time-to-event outcomes are simulated:
+Bernoulli outcomes are simulated:
 
 **Bernoulli outcomes**
 
-- Probability of outcome $\mu_i = g(x_i'\beta) = g(\beta_0 + \theta'\beta_{1:3} + \varepsilon_{1:3}'\beta_{4:7})$ where $\epsilon_j$ are Normally distributed as above. 
+- Probability of outcome $\mu_i = g(x_i'\beta) = g(\beta_0 + \varepsilon_{1:3}'\beta_{1:3})$ where $\epsilon_j$ are Normally distributed as above. 
 
-**Time to event outcomes**
 
-- Generate survival times from proportional odds model $logit\{F(t|X)\} = \log\Lambda_0(t) + X\beta$. The corresponding survival function is $\frac{1}{1 + \Lambda_0(t)\exp(X\beta)}$
-  - Use Weibull baseline hazard (shape parameter $\nu$ and scale parameter $\lambda$) with inverse cumulative hazard $\Lambda_0^{-1}(x) = (\lambda^{-1}x)^{1/\nu}$. If $U = S(t|X) \sim Unif(0, 1)$, we simulate survival times as: 
-    
-$$
-T = \left[\lambda^{-1}\frac{1-u}{u}\exp(-X\beta)\right]^{1/\nu}
-$$
-    
-- Censoring times sampled from exponential distribution.
-
-Events are recorded (`status = 1`) if $T_i \leq t_0 \ \& \ T_i \leq C_i$.
-
-Subjects are censored (`cens_status = 1`) with no event (`status = 0`) if 
-$C_i < T_i \ \& \ C_i\leq t_0$. 
-
-Observe (`status`, `cens_status`, `eventtime`), with eventtime $= min(T_i, C_i)$ 
-
+## Example
 ```{r}
 set.seed(123)
 
@@ -123,8 +95,6 @@ func_basis_0 <- create_basis(p0,
                            times,
                            "sin") 
 
-func_basis_0
-
 beta_t <- func_basis_0 %*% func_beta_real
 beta_t
 
@@ -142,23 +112,6 @@ fdata$X |> head()
 fdata$epsilon |> head()
 
 fdata$y |> head()
-```
-
-
-
-```{r}
-# # Final data for analysis.  Bind with outcome
-# sim_data <- fdata$X |>
-#   inner_join(fdata$y, by = "ID") 
-#   pivot_wider(names_from = time, values_from = value) |>
-#   bind_cols(binom_outcome) |>
-#   pivot_longer(cols = -c(ID, status),
-#                names_to = "time",
-#                values_to = "value") |>
-#   mutate(time = as.numeric(time))
-# 
-# sim_data |> print()
-
 ```
 
 ```{r}
@@ -190,24 +143,7 @@ fdata$X |>
 ```
 
 
-## Data processing for analysis
-
-**Determine values of orthonormal basis for $L^2(dw)$**
-Alternate choices for basis:
-
-- With $p = 5$, we have the fourier basis $\{1, \sqrt{2}\sin(2\pi t), \sqrt{2}\cos(2\pi t), \sqrt{2}\sin(2\pi 2t), \sqrt{2}\cos(2\pi 2t)\}$. The function `fda::fourier` by default creates an odd number of basis functions.
-- Alternatively, we can use a sin basis $\rho_j = \sqrt{2}\sin(\pi j t)$.
-
-Todo: determine approach for eigenfunction estimation. 
-- Using subsample? If computation is too intensive.
-- Censoring not necessary to account for, since functional data all measured prior to landmarking. But interest in a landmark time moving closer to censoring time?
-- Bspline as eigenfunction estimator.
-- Compared to Bspline as smoothing $X(t)$.
-
-Evaluate this basis for $t\in[0, 1]$.
-
-
-### Compute functional predictors
+### Data processing for analysis
 
 Calculate $\varepsilon_j^{(i)} = \int X_i(t) \rho_j(t) d w(t) = \int X_i(t) \rho_j(t) dt$ using trapezoidal integration.
 
@@ -215,8 +151,6 @@ Todo: function needs to be updated to not use tidyverse syntax for large dataset
 
 ```{r}
 p = 3
-
-# Choose dataset
 data <- fdata$X
 
 func_basis <- create_basis(p, 
@@ -229,35 +163,23 @@ fpreds <- process_functional_data(data$ID,
 
 
 mod_data_functional <- bind_cols(
-      # status = fdata$y,
-      intercept = rep(1, nrow(fpreds)),
-      fpreds |> select(-id)
-    )
+  intercept = rep(1, nrow(fpreds)),
+  fpreds |> select(-id)
+)
 
 mod_data_functional |> head()
 
 ```
 
-Note that the calculated $\epsilon_j^*$ does not match the simulated $\epsilon_j$
-
-```{r}
-
-# fdata$epsilon #|> summary(0) 
-# epsilon_j |> t() #|> summary()
-```
-
-
-## Model fitting
 
 ### Estimate $\beta$ coefficients
-
 
 ```{r}
 
 # Fit Müller model
 mod_results <- fit_cens_fglm(
   mod_data_functional,
-  fdata$y, #mod_data_functional |> select(status),
+  fdata$y,
   step = 0.1,
   weights = FALSE
 )
@@ -274,6 +196,8 @@ bind_cols(
   mutate(bias = beta_hat - beta_real,
          bias_over_betareal = bias / beta_real)
 
+mod_results$coef
+
 ```
 
 We verify the obtained results are the same as those from other `gee` packages:
@@ -287,7 +211,7 @@ geeglm(status ~ sin1 + sin2 + sin3, family = binomial, data = gee_data,
 ```
 
 
-Compare true vs estimated parameter functions
+### Compare true vs estimated parameter functions
 ```{r}
 data.frame(
   beta_t_frame,
@@ -303,14 +227,12 @@ data.frame(
 ```
 
 
-## Simulation results
+## Simulation results: bernoulli outcomes
 
-1. Replicate Müller + Stadtmüller (2005) simulation exactly
+Replicate Müller + Stadtmüller (2005) simulation exactly
   - Functional predictors, binomial outcomes
-
-
-## Simulate binomial for true dimension
-We follow the simulation scheme described above. Simulate 100 datasets of 2000 subjects.
+  
+We follow the simulation scheme described above. Simulate 100 datasets of 2000 subjects. The correct dimension of the functional data expansion is used (`p0 = 3`).
 
 ```{r}
 set.seed(123)
@@ -357,8 +279,10 @@ data_list <- lapply(
 data_list[[1]]$X |> head()
 ```
 
-### Fit using custom code
-```{r, eval = F}
+## Fit using custom code
+
+Below code has already been presented and is not run. 
+```{r}
 system.time(
 est_list <- lapply(
   1:k,
@@ -366,7 +290,7 @@ est_list <- lapply(
     fpreds <- data_list[[x]]
     
     scalar_data <- cbind(
-      intercept = rep(1, n),
+      intercept = rep(1, n)
     )
     
     mod_results <- fit_cens_fglm.with_basis(
@@ -382,51 +306,11 @@ est_list <- lapply(
   }
 )
 )
-
-#    user  system elapsed 
-# 145.705   1.400 149.290 
 ```
-
-
-```{r}
-# est_list <- readRDS("./mueller_ests_binom.rds")
-```
-
-### Fit using `geeglm`
-
-```{r}
-
-system.time(
-est_list <- lapply(
-  1:k,
-  function(x) {
-    fpreds <- data_list[[x]]
-    
-    scalar_data <- cbind(
-      intercept = rep(1, n)
-    )
-    
-    mod_results <- fit_cens_fglm.with_basis.geeglm(
-      scalar_design_matrix = scalar_data, 
-      functional_design_matrix = fpreds$X,
-      outcome_matrix = fpreds$y,
-      use_weights = FALSE,
-      func_dim = p0,
-      verbose = FALSE
-    )
-    
-    return(mod_results)
-  }
-)
-)
-
-
-```
-
 
 ### Bias in parameters
 
-```{r}
+```{r, echo = F}
 
 betas <- lapply(est_list, function(x) x$coef)
 beta_frame <- as.data.frame(do.call(cbind, betas)) |> t()
@@ -452,7 +336,7 @@ bias_frame |> mutate(
 
 
 What about $\beta(t)$?
-```{r}
+```{r, echo = F}
 nfunc <- ncol(func_basis_0)
 npred <- ncol(func_basis_0) + 1
 
@@ -475,13 +359,13 @@ beta_ci_frame <- lapply(1:length(est_list),
 ) |> 
   bind_rows()
 
-beta_ci_frame |> head()
+# beta_ci_frame |> head()
 ```
 
 
 
 ### Plot Beta(t) with confidence intervals
-```{r}
+```{r, echo = F}
 beta_ci_frame |> 
   mutate(bias = beta_t_real - beta_t_est) |> 
   # group_by(index) |>
@@ -497,8 +381,9 @@ beta_ci_frame |>
   theme(legend.position = "bottom")
 ```
 
+And confidence intervals for $\beta(t)$:
 
-```{r}
+```{r, echo = F}
 coverage_frame <- beta_ci_frame |> 
   mutate(coverage = as.numeric(beta_t_real >= ci_beta_l & 
                    beta_t_real <= ci_beta_u),
@@ -536,7 +421,7 @@ coverage_frame |>
 
 ### Bias in predictions of $\hat\mu$
 
-```{r}
+```{r, echo = F}
 mu_frame <- lapply(1:length(data_list),
                    function(i) {
                      x = est_list[[i]]
@@ -571,8 +456,8 @@ mu_frame |>
 
 ```
 
-Alignment 
-```{r}
+Alignment between predicted vs actual probabilities $\mu$
+```{r, echo = F}
 mu_frame |> 
   ggplot() +
   geom_density_2d(aes(x = mu_real, y = mu_hat)) +
@@ -591,7 +476,7 @@ lapply(data_list,
 
 ### Confidence intervals for $\hat\mu$
 
-```{r}
+```{r, echo = F}
 mu_frame |>
   mutate(coverage = as.numeric(mu_real >= mu_ci_lower & 
                    mu_real <= mu_ci_upper),
@@ -615,16 +500,226 @@ mu_frame |>
   )
 ```
 
+## Fit using `geeglm`
 
-### Brier score in-sample at baseline
-
-Brier score at baseline, $t_0$ the same as prediction horizon.
-
-Todo: implement Brier for alternate horizons
 ```{r}
-i = 2
-sum((est_list[[i]]$fitdata$y[, "status"] - 
-       est_list[[i]]$mu) ^ 2 / 
-      est_list[[i]]$ghat_t) / nrow(est_list[[i]]$fitdata$y)
+
+system.time(
+est_list <- lapply(
+  1:k,
+  function(x) {
+    fpreds <- data_list[[x]]
+    
+    scalar_data <- cbind(
+      intercept = rep(1, n)
+    )
+    
+    mod_results <- fit_cens_fglm.with_basis.geeglm(
+      scalar_design_matrix = scalar_data, 
+      functional_design_matrix = fpreds$X,
+      outcome_matrix = fpreds$y,
+      use_weights = FALSE,
+      func_dim = p0,
+      verbose = FALSE
+    )
+    
+    return(mod_results)
+  }
+)
+)
+
 
 ```
+
+### Bias in parameters
+
+```{r, echo = F}
+
+betas <- lapply(est_list, function(x) x$coef)
+beta_frame <- as.data.frame(do.call(cbind, betas)) |> t()
+colnames(beta_frame) <- names(c(beta_0, func_beta_real))
+
+bias_frame <- beta_frame - rep(c(beta_0, func_beta_real[1:3]), each = nrow(beta_frame))
+
+bias_frame <- bias_frame |> 
+  as_tibble() |> 
+  pivot_longer(everything(),
+               names_to = "predictor",
+               values_to = "bias")
+
+bias_frame |> mutate(
+    predictor = factor(predictor, levels = unique(predictor))
+  ) |> 
+  ggplot() +
+  geom_boxplot(aes(x = predictor, y = bias))+
+  labs(
+    title = "Bias in individual parameters beta_j"
+  )
+```
+
+
+What about $\beta(t)$?
+```{r, echo = F}
+nfunc <- ncol(func_basis_0)
+npred <- ncol(func_basis_0) + 1
+
+beta_ci_frame <- lapply(1:length(est_list),
+                        function(i) {
+                          x = est_list[[i]]
+                          ci_beta <- confint_fglm(x, 
+                                                  func_basis = func_basis_0)
+                          bind_cols(
+                            index = rep(i, times = length(times)),
+                            time = times,
+                            beta_t_real = beta_t,
+                            beta_t_est = func_basis_0 %*% 
+                              x$coef[(npred - nfunc + 1):npred],
+                            ci_beta_l = ci_beta$lower,
+                            ci_beta_u = ci_beta$upper
+                          )
+                          
+                        }
+) |> 
+  bind_rows()
+
+# beta_ci_frame |> head()
+```
+
+
+
+### Plot Beta(t) with confidence intervals
+```{r, echo = F}
+beta_ci_frame |> 
+  mutate(bias = beta_t_real - beta_t_est) |> 
+  # group_by(index) |>
+  ggplot() +
+  geom_line(aes(x = time, y = beta_t_real, color = "Beta(t)")) +
+  geom_smooth(aes(x = time, y = beta_t_est, color = "Beta(t) hat")) +
+  geom_smooth(aes(x = time, y = bias, color = "Bias(t)")) +
+  geom_smooth(aes(x = time, y = ci_beta_l), linetype = 2, color = "black") +
+  geom_smooth(aes(x = time, y = ci_beta_u), linetype = 2, color = "black") + 
+  labs(
+    title = "Beta(t)"
+  )
+  theme(legend.position = "bottom")
+```
+
+And confidence intervals for $\beta(t)$:
+
+```{r, echo = F}
+coverage_frame <- beta_ci_frame |> 
+  mutate(coverage = as.numeric(beta_t_real >= ci_beta_l & 
+                   beta_t_real <= ci_beta_u),
+         ci_length = ci_beta_u - ci_beta_l) |> 
+  group_by(index) |> 
+  mutate(coverage_within_index = sum(coverage) / length(coverage)) |> 
+  ungroup() |> 
+  group_by(time) |> 
+  mutate(coverage_within_time = sum(coverage) / length(coverage)) |> 
+  ungroup()
+
+coverage_frame |> 
+  ggplot() +
+  geom_line(aes(x = time, y = coverage_within_time)) +
+  labs(title = "Coverage of beta CI at time t")
+
+coverage_frame |> 
+  ggplot() +
+  geom_boxplot(aes(y = coverage_within_index)) +
+  labs(title = "Coverage of beta CI for all times") +
+  theme(axis.title.x=element_blank(),
+    axis.text.x=element_blank(),
+    axis.ticks.x=element_blank())
+
+coverage_frame |> 
+  ggplot() +
+  geom_smooth(aes(x = time, y = ci_length)) +
+  labs(title = "Width of beta CI at time t") #+ 
+  # theme(axis.title.x=element_blank(),
+  #   axis.text.x=element_blank(),
+  #   axis.ticks.x=element_blank())
+  
+```
+
+
+### Bias in predictions of $\hat\mu$
+
+```{r, echo = F}
+mu_frame <- lapply(1:length(data_list),
+                   function(i) {
+                     x = est_list[[i]]
+                     
+                     p_hat <- predict_fglm(x, x$fitdata$X)
+                     p_real <- calc_mu(beta_0 + 
+                                      data_list[[i]]$epsilon %*% func_beta_real)
+                     
+                     ci_mu <- confint_fglm(x, "mu")
+                     
+                     bind_cols(
+                       mod_num = as.character(i),
+                       mu_hat = p_hat,
+                       mu_real = p_real,
+                       mu_ci_lower = ci_mu$lower,
+                       mu_ci_upper = ci_mu$upper
+                     ) |> 
+                       mutate(bias = mu_real - mu_hat)
+                   }
+) |> 
+  bind_rows()
+
+mu_frame |> head()
+
+mu_frame |> 
+  ggplot() +
+  geom_boxplot(aes(x = mod_num, y = bias)) +
+  scale_x_discrete(breaks = function(x) {x[c(TRUE, FALSE, FALSE, FALSE, FALSE)]}) +
+  labs(
+    title = "Bias in predictions mu"
+  )
+
+```
+
+Alignment between predicted vs actual probabilities $\mu$
+```{r, echo = F}
+mu_frame |> 
+  ggplot() +
+  geom_density_2d(aes(x = mu_real, y = mu_hat)) +
+  stat_smooth(aes(x = mu_real, y = mu_hat), color = "black") +
+  labs(
+    title = "Distributions of actual vs. predicted mu"
+  )
+```
+
+Average event rates across the replicates
+```{r}
+lapply(data_list,
+         function(x) x$y$status |> mean()) |> unlist() |> summary()
+```
+
+
+### Confidence intervals for $\hat\mu$
+
+```{r, echo = F}
+mu_frame |>
+  mutate(coverage = as.numeric(mu_real >= mu_ci_lower & 
+                   mu_real <= mu_ci_upper),
+         ci_length = mu_ci_upper - mu_ci_lower) |> 
+  group_by(mod_num) |> 
+  summarise(
+    coverage_prob = mean(coverage),
+    avg_length = mean(ci_length)
+  ) |> 
+  ungroup() |> 
+  pivot_longer(-mod_num) |> 
+  ggplot() +
+  geom_boxplot(aes(x = factor(0), y = value)) +
+  facet_wrap(vars(name), scales = "free_y") +
+  # geom_boxplot(aes(x = factor(1), y = avg_length)) +
+  theme(axis.title.x=element_blank(),
+    axis.text.x=element_blank(),
+    axis.ticks.x=element_blank()) +
+  labs(
+    title = "Distributions of average CI length and coverage probability for mu"
+  )
+```
+
