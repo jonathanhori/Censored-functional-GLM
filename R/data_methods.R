@@ -34,7 +34,8 @@ process_functional_data <- function(ids,
     functional_preds <- map(colnames(basis),
                             function(x) {
                               working_data <- data_wide[, 2:ncol(data_wide)] * 
-                                basis[, x]
+                                # basis[, x]
+                                rep(basis[, x], each = nrow(data_wide))
                               bind_cols("id" = unique(ids), working_data) %>% 
                                 pivot_longer(cols = -id,
                                              names_to = "time_scaled",
