@@ -206,8 +206,33 @@ gee_data <- bind_cols(fdata$y, mod_data_functional) #|>
 
 gee_data |> head()
 
-geeglm(status ~ sin1 + sin2 + sin3, family = binomial, data = gee_data, 
+gee_fit <- geeglm(status ~ sin1 + sin2 + sin3, family = binomial, data = gee_data, 
        id = ID)
+
+summary(gee_fit)
+```
+
+Check covariance matrix
+```{r}
+solve(gee_fit$geese$vbeta)
+gee_fit$geese$vbeta
+
+sigma_sq_gee <- gee_fit$fitted.values * (1 - gee_fit$fitted.values)
+```
+
+```{r}
+mod_results$Theta / n
+mod_results$Gamma_beta_inv
+solve(solve(mod_results$I_beta_inv) * n)
+solve(mod_results$I_beta_inv)
+solve(mod_results$I_beta_inv) %*% mod_results$Gamma_beta_inv %*% solve(mod_results$I_beta_inv)
+# mod_results$weights
+solve(solve(mod_results$Gamma_beta_inv) / n)
+solve(solve(mod_results$Var_est) / n)
+
+mod_results$Var_est %*% solve(gee_fit$geese$vbeta)
+
+mean(mod_results$sigma_sq - sigma_sq_gee)
 ```
 
 
@@ -252,13 +277,18 @@ beta_0 <- 1
 # Basis elements for creation of real data
 func_basis_sim <- create_basis(p_sim, 
                              times,
-                             "sin") 
+                             # "fourier")
+                             "sin")
+# remove constant function
+# func_basis_sim <- func_basis_sim[2:ncol(func_basis_sim)]
+# func_beta_real
 
 beta_t <- func_basis_sim %*% func_beta_real
 
 # Basis elements for true dimension = 3 (number of nonzero functional coefficients)
 func_basis_0 <- create_basis(p0, 
                              times,
+                             # "fourier")
                              "sin")
 
 ###########################
@@ -278,6 +308,91 @@ data_list <- lapply(
 
 data_list[[1]]$X |> head()
 ```
+
+```{r}
+data_list[[1]]$epsilon
+f_preds <- process_functional_data(data_list[[1]]$X$ID,
+                                       data_list[[1]]$X$time,
+                                       data_list[[1]]$X$value,
+                                       func_basis_sim)
+
+
+data_list[[1]]$epsilon - f_preds |> select(-id)
+data_list[[1]]$X
+```
+
+
+```{r}
+ids = data_list[[1]]$X$ID 
+fdata_time = data_list[[1]]$X$time
+fdata_vals = data_list[[1]]$X$value
+basis = func_basis_sim
+
+
+data_wide <- bind_cols(id = ids,
+                       time_scaled = fdata_time,
+                       values = fdata_vals) %>% 
+  pivot_wider(names_from = time_scaled,
+              values_from = values) 
+
+basis[, "sin1"]
+data_wide
+x = "sin1"
+
+data_wide[1, 2:ncol(data_wide)] * basis[, x] == (data_wide[, 2:ncol(data_wide)] * rep(basis[, x], each = nrow(data_wide)))[1, ]
+
+working_data <- data_wide[, 2:ncol(data_wide)] * rep(basis[, x], each = nrow(data_wide))
+working_data
+
+df <- data.frame(A=1:5, B=2:6); v <- c(0,2)
+
+df * rep(v, each = 5)
+df[1, ] * v
+```
+
+
+```{r}
+bind_cols("id" = unique(ids), working_data) %>% 
+                              pivot_longer(cols = -id,
+                                           names_to = "time_scaled",
+                                           values_to = x) %>% 
+                              mutate(time_scaled = as.numeric(time_scaled)) %>% 
+                              group_by(id) %>% 
+                              # print() %>% 
+                              group_map(., 
+                                        ~ trapz(.x$time_scaled, pull(.x, x))) %>% 
+                              unlist()
+
+suppressMessages(
+  functional_preds <- map(colnames(basis),
+                          function(x) {
+                            working_data <- data_wide[, 2:ncol(data_wide)] * 
+                              rep(basis[, x], each = nrow(data_wide))
+                            bind_cols("id" = unique(ids), working_data) %>% 
+                              pivot_longer(cols = -id,
+                                           names_to = "time_scaled",
+                                           values_to = x) %>% 
+                              mutate(time_scaled = as.numeric(time_scaled)) %>% 
+                              group_by(id) %>% 
+                              # print() %>% 
+                              group_map(., 
+                                        ~ trapz(.x$time_scaled, pull(.x, x))) %>% 
+                              unlist()
+                          }
+  ) %>% 
+    bind_cols(unique(ids), .)
+)
+
+
+names(functional_preds) <- c("id", colnames(basis))
+  
+```
+
+
+```{r}
+f_preds |> select(-id)# - data_list[[1]]$epsilon
+```
+
 
 ## Fit using custom code
 

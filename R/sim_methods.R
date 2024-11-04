@@ -24,16 +24,15 @@ sim_surv_outcomes <- function(betas_real, data,
   # time_cens <- weib_time(eta, shape, scale + cens_scale_diff)[, 1]
   # print(times_actual)
   
-  # if (cens_method == "None") {
-  #   print("No censoring applied, time_obs = times_actual")
-  #   time_cens <- rep(time_cutoff, n)
-  #   time_obs <- times_actual
-  #   
-  #   status <- as.numeric(times_actual <= time_cutoff)
-  #   cens_status <- as.numeric(time_max <= times_actual)
-  #   
-  # } else 
-  if (cens_method == "random") {
+  if (cens_method == "none") {
+    print("No censoring applied, time_obs = times_actual")
+    time_cens <- rep(time_cutoff, n)
+    time_obs <- times_actual
+
+    status <- as.numeric(times_actual <= time_cutoff)
+    cens_status <- as.numeric(time_max <= times_actual)
+
+  } else if (cens_method == "random") {
     time_cens <- rexp(n, rate = cens_exp_rate)
     # time_cens <- pmax(times_actual, time_cens)
     time_obs <- pmin(times_actual, time_cens)
@@ -77,9 +76,10 @@ sim_surv_outcomes <- function(betas_real, data,
             # censtime = time_cens,
             status = status,
             # old_cens_status = old_cens_status,
-            cens_status = cens_status,
-            outcome_observed = outcome_observed,
-            weight_numerator = weight_numerator)
+            cens_status = cens_status#,
+            # outcome_observed = outcome_observed,
+            # weight_numerator = weight_numerator
+            )
 }
 
 simulate_functional_outcomes <- function(num, data, betas_real,
@@ -115,6 +115,8 @@ simulate_functional_dataset.binom <- function(n, dim, times, fbasis,
   X_t <- fbasis %*% as.matrix(epsilon_j) |>
     t() |>
     as.data.frame()
+  
+  # print(X_t)
   names(X_t) <- paste0(times)
 
   X_t <- X_t |>
