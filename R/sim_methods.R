@@ -6,8 +6,15 @@ weib_time <- function(eta, shape, scale) {
   n <- length(eta)
   u <- runif(n)
   q <- (1 - u) / u
-  (q / scale * exp(-eta)) ^ (1 / shape)
+  t <- (q / scale * exp(-eta)) ^ (1 / shape)
   # (- log(u) / (scale * exp(eta))) ^ (1 / shape)
+  # return(t)
+  return(
+    list(
+      time = t,
+      u = u
+    )
+  )
 }
 
 sim_surv_outcomes <- function(betas_real, data, 
@@ -20,12 +27,15 @@ sim_surv_outcomes <- function(betas_real, data,
                               cens_method = "random") {
   eta <- as.matrix(data) %*% betas_real
   n <- length(eta)
-  times_actual <- weib_time(eta, shape, scale)[, 1]
+  
+  time_sim <- weib_time(eta, shape, scale)
+  times_actual <- time_sim$time[, 1]
+  unif_var <- time_sim$u
   # time_cens <- weib_time(eta, shape, scale + cens_scale_diff)[, 1]
   # print(times_actual)
   
   if (cens_method == "none") {
-    print("No censoring applied, time_obs = times_actual")
+    # print("No censoring applied, time_obs = times_actual")
     time_cens <- rep(time_cutoff, n)
     time_obs <- times_actual
 
@@ -49,7 +59,10 @@ sim_surv_outcomes <- function(betas_real, data,
     # cens_status <- 1 - outcome_observed
     
     observed_time_by_t0 <- pmin(times_actual, time_cutoff)
-    
+    # 5-year risk of death, only care about events < t_0
+    # t_0 = 5, (T_i = 8, y_i = 1, C_i = 10, \tilde T_i = 5). but min(T_i, C_i) > t_0 ==> y_i = 0
+    # observed_time_by_t0 = 5
+    # weight_numerator = 1
     weight_numerator <- as.numeric(observed_time_by_t0 <= time_cens)
     
     status <- as.numeric(time_obs <= time_cutoff,
@@ -72,6 +85,7 @@ sim_surv_outcomes <- function(betas_real, data,
   
   bind_cols(id = 1:n,
             eventtime = time_obs,
+            unif_var = unif_var,
             realtime = times_actual,
             # censtime = time_cens,
             status = status,

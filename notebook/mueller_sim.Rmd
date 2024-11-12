@@ -52,6 +52,34 @@ set.seed(123)
 ```
 
 
+```{r}
+cumu_baseline <- function(t, scale, shape) {
+  scale * t ^ shape
+}
+```
+
+
+**11/14/24**
+
+- Intercept in model
+    - Binomial (Müller) model: $logistic(E(Y))$ when $\varepsilon_j = 0 \ \forall j \Leftarrow X(t) = 0$ (or constant $X(t)$ if using even periods for sin)
+    - With scalar predictors: When all predictors are 0
+    - With time-to-event outcomes: Same. ALSO from proportional odds model, $\beta_0 = logit(F(t|X) - log\Lambda_0(t) - \tilde X'\tilde\beta$
+    - Condtional on U (and T) we have an implied intercept:
+    
+$$
+\beta_0 = -\log\lambda - \log\frac{u}{1 - u} - v \log T - \tilde X'\tilde\beta
+$$
+
+  - This implied intercept has mean 1.09 in simulations without censoring.
+  - Hard to interpret intercept in context of proportional odds model
+  
+  
+$$
+P(y = 1|X) = P(t < t_0 | X) = F(t_0|X) = logistic(\log\Lambda_0(t_0) + \beta_0 + \tilde X\tilde\beta) = logistic(X\beta) \\
+\log\Lambda_0(t_0) + \beta_0 = \hat\beta_0 ?
+$$
+
 **11/4/24**
 
 - Identified bug in calculation of $\varepsilon_j^*$ causing error in functional parameter estimation and bias in $\beta(t)$. Now $\varepsilon_j^* = \varepsilon_j$
@@ -62,13 +90,14 @@ set.seed(123)
   - Average difference in $\hat\sigma^2$ is 5.53e-09
   - Difference between $\hat\Theta$ and GEE output
   - Covariance matrix used in updates of $\beta_j$ ($(X'WX)^{-1}$) **is close** GEE output. Average difference between entries on order of -4.99e-05. And $VV^{-1} \neq I$:
-  
+
+```
                 [,1]     [,2]     [,3]      [,4]
 intercept  0.99893 -0.02319 -0.01445 -0.003488
 sin1      -0.01891  0.95899 -0.01303  0.004505
 sin2      -0.05145 -0.04204  1.00430 -0.006314
 sin3      -0.04317  0.03183 -0.01619  1.038861
-
+```
   - But $\hat\Theta = \hat I_\beta \hat\Gamma_\beta^{-1}\hat I_\beta$ does not match, seems to be due an extra factor of $1 / n$ not present in $(X'WX)^{-1}$.
 
 **10/28/24**
@@ -134,6 +163,15 @@ T = \left[\lambda^{-1}\frac{1-u}{u}\exp(-\eta)\right]^{1/\nu}
 $$
     
 - Censoring times sampled from exponential distribution.
+- Given the simulated uniform random variable $U$, the cumulative baseline hazard is 
+$$
+\Lambda_0(T) = \frac{1 - u}{u}\exp(-X\beta)
+$$
+
+There is an implied intercept given by 
+$$
+\beta_0
+$$
 
 Events are recorded (`status = 1`) if $T_i \leq t_0 \ \& \ T_i \leq C_i$.
 
@@ -142,6 +180,8 @@ $C_i < T_i \ \& \ C_i\leq t_0$.
 
 Observe (`status`, `cens_status`, `eventtime`), with eventtime $= min(T_i, C_i)$ 
 
+
+## Example
 ```{r}
 set.seed(123)
 
@@ -229,7 +269,7 @@ fdata$X |>
 ```
 
 
-## Data processing for analysis
+### Data processing for analysis
 
 **Determine values of orthonormal basis for $L^2(dw)$**
 Alternate choices for basis:
@@ -285,8 +325,6 @@ Note that the calculated $\epsilon_j^*$ does not match the simulated $\epsilon_j
 # epsilon_j |> t() #|> summary()
 ```
 
-
-## Model fitting
 
 ### Estimate $\beta$ coefficients
 
@@ -1006,7 +1044,13 @@ data_list.tte <- map2(
   }
 )
 
-saveRDS(data_list.tte, "grid_mueller_data_func.rds")
+# saveRDS(data_list.tte, "grid_mueller_data_func.rds")
+```
+
+
+
+```{r}
+weib_time(matrix(c(1, 5), nrow = 2), 0.1, 0.1)$u
 ```
 
 
@@ -1133,20 +1177,85 @@ grid_est_list.tte <- lapply(
 grid_est_list.tte <- grid_est_list.tte[1:5]
 ```
 
+
+Mean weight is 1
+```{r}
+lapply(grid_est_list.tte,
+       function(l) {
+         lapply(l, function(x) mean(x$weights)) |> unlist() |> 
+  summary()
+       })
+lapply(grid_est_list.tte[[1]], function(x) mean(x$weights)) |> unlist() |> 
+  summary()
+```
+
+Check values of "implied" intercepts.
+```{r}
+# Calculate "implied" intercept
+lapply(1:length(grid_est_list.tte),
+       function(est_list_i) {
+         implied_intercepts <- lapply(
+           1:length(grid_est_list.tte[[est_list_i]]),
+           function(i) {
+             scale = data_list.tte[[est_list_i]]$scale
+             working_data <- data_list.tte[[est_list_i]]$data[[i]]
+             working_est <- grid_est_list.tte[[est_list_i]][[i]]
+             
+             implied_intercept <- -log(scale) - 
+               log(working_data$y$unif_var / (1 - working_data$y$unif_var)) - 
+               1.5 * log(working_data$y$realtime) - 
+               working_est$fitdata$X[, 2:ncol(working_est$fitdata$X)] %*% 
+               working_est$coef[2:ncol(working_est$fitdata$X)]
+             
+             # print("")
+             # working_est$weights * working_est$ghat_t
+             
+             return(implied_intercept)
+           }) |> unlist()
+         
+         implied_intercepts |> summary()
+       })
+
+# data_list.tte[[1]]$data[[1]]
+```
+
+
+```{r}
+implied_intercepts <- lapply(
+  1:length(grid_est_list.tte[[1]]),
+  function(i) {
+    working_data <- data_list.tte[[1]]$data[[i]]
+    working_est <- grid_est_list.tte[[1]][[i]]
+    
+    implied_intercept <- -log(scale) - 
+      log(working_data$y$unif_var / (1 - working_data$y$unif_var)) - 
+      1.5 * log(working_data$y$realtime) - 
+      working_est$fitdata$X[, 2:ncol(working_est$fitdata$X)] %*% 
+      working_est$coef[2:ncol(working_est$fitdata$X)]
+    
+    # print("")
+    # working_est$weights * working_est$ghat_t
+    
+    return(implied_intercept)
+  }) |> unlist()
+
+implied_intercepts |> summary()
+
+```
+
+
 ### Bias in parameters
 ```{r}
-# names(beta_sim)
 bias_frame_grid <- data.frame()
 
-# est_list.tte <- grid_est_list.tte[[1]]
-# betas <- lapply(est_list.tte, function(x) x$coef)
-# as.data.frame(do.call(cbind, betas)) |> t()
+cumu_baseline <- function(t, scale, shape) {
+  scale * t ^ shape
+}
 
-# betas
 
 for (i in 1:length(grid_est_list.tte)) {
-  print(i)
   est_list.tte <- grid_est_list.tte[[i]]
+  data_list <- data_list.tte[[i]]
   
   betas <- lapply(est_list.tte, function(x) x$coef)
   beta_frame <- as.data.frame(do.call(cbind, betas)) |> t()
@@ -1154,34 +1263,38 @@ for (i in 1:length(grid_est_list.tte)) {
   
   bias_frame <- beta_frame - rep(beta_sim[1:ncol(beta_frame)], 
                                  each = nrow(beta_frame))
-  # rep(beta_sim, each = nrow(beta_frame))
-  # bias_frame
   bias_frame <- bias_frame |> 
     as_tibble() |> 
     pivot_longer(everything(),
                  names_to = "predictor",
                  values_to = "bias") |> 
     mutate(
-      scale = combs$scales[i],
-      cens_scale = combs$cens_scale[i],
+      scale = data_list$scale,
+      cens_scale = data_list$cens_scale,
       predictor = factor(predictor, levels = unique(predictor))
+      ,
+      log_lambda = log(cumu_baseline(5, scale, 1.5)),
+      bias_adjusted = ifelse(predictor == "V1", bias - log_lambda, bias)
     )
   
   bias_frame_grid <- rbind(bias_frame_grid, bias_frame)
 }
 
+
 bias_frame_grid |> 
   ggplot() +
   geom_boxplot(aes(x = predictor, y = bias)) +
+  geom_boxplot(aes(x = predictor, y = bias_adjusted), color = "blue") +
   facet_grid(cols = vars(scale), rows = vars(cens_scale),
              labeller = label_both) +
   labs(
     title = "Bias in individual parameters beta_j"
   )
+# log(cumu_baseline(5, 0.005, 1.5))
+# 
+bias_frame_grid |> select(scale, log_lambda) |> distinct()
 
-# bias_frame_grid |> 
-
-# grid_est_list.tte[[i]][[1]]$coef
+log(0.5 * 5^1.5)
 ```
 
 ```{r}
@@ -1468,7 +1581,7 @@ est_list.tte_nointercept <- lapply(
     data_for_params <- data_nointercept[[i]]
     
     scalar_data <- cbind(
-      # intercept = rep(1, nrow(data_for_params$Z)),
+      intercept = rep(1, nrow(data_for_params$Z)),
       data_for_params$Z |> select(-ID)
     )
     
@@ -1503,7 +1616,12 @@ beta_frame <- as.data.frame(do.call(cbind, betas)) |> t()
 # colnames(beta_frame) <- names(c(beta_0, func_beta_real))
 colnames(beta_frame) <- names(beta_sim)
 
-bias_frame <- beta_frame - rep(beta_sim[1:ncol(beta_frame)], 
+# scale
+# c(cumu_baseline(5, scale, 1.5),
+#                                  beta_sim[1:ncol(beta_frame)-1])
+
+bias_frame <- beta_frame - rep(c(0, #c(cumu_baseline(5, scale, 1.5),
+                                 beta_sim[1:ncol(beta_frame)-1]), 
                                  each = nrow(beta_frame))
 # bias_frame <- beta_frame - rep(c(beta_0, func_beta_real[1:3]), each = nrow(beta_frame))
 
@@ -1512,7 +1630,7 @@ bias_frame <- bias_frame |>
   pivot_longer(everything(),
                names_to = "predictor",
                values_to = "bias")
-
+# bias_frame
 bias_frame |> mutate(
     predictor = factor(predictor, levels = unique(predictor))
   ) |> 
@@ -1523,7 +1641,8 @@ bias_frame |> mutate(
   )
 ```
 
-## Time to event outcomes with no censoring
+
+## Time to event outcomes with no scalar predictors, no censoring
 
 ```{r}
 set.seed(123)
@@ -1539,7 +1658,7 @@ func_beta_real <- 1 / 1:p_sim
 func_beta_real[4: p_sim] <- 0
 beta_0 <- 1
 # c(beta_0, func_beta_real)
-scalar_beta_real <- c(0.5, -0.2, 0.2)
+# scalar_beta_real <- c(0.5, -0.2, 0.2)
 
 # Basis elements for creation of real data
 func_basis_sim <- create_basis(p_sim, 
@@ -1555,17 +1674,92 @@ func_basis_0 <- create_basis(p0,
 beta_t <- func_basis_sim %*% func_beta_real
 
 # no intercept
-beta_sim <- c(beta_0, scalar_beta_real, func_beta_real)
+beta_sim <- c(beta_0, func_beta_real)
 beta_sim
 ```
 
 
 ```{r}
+###########################
+# Simulate true X(t), Z, status given real betas and true basis dimension
+scales <- c(0.005, 0.05, 0.5)
+# cens_scale <- c(0.1, 0.5)
+# data_list.tte1 <- data_list.tte
+combs <- data.frame(scales = scales)
+# combs <- expand.grid(scales = scales, 
+#             cens_scale = cens_scale)
+```
 
-scale = 0.005
+
+```{r, eval = F}
+set.seed(123)
+# map over scales for Weibull baseline hazard, and exponentital scale param for censoring
+data_noscalar.grid <- map(
+  combs$scales,
+  # combs$cens_scale,
+  function(scale) {
+    # Simulate k-many datasets
+    data <- lapply(
+      1:k,
+      function(x) {
+        # Generate X(t)
+        func_data <- simulate_functional_dataset(n,
+                                                 p_sim,
+                                                 times,
+                                                 func_basis_sim
+        )
+        
+        # Generate Z
+        scalar_data <- simulate_binomial_dataset(n)
+        
+        dat <- cbind(
+          intercept = rep(1, ncol(func_data$epsilon)),
+          scalar_data,
+          func_data$epsilon
+        ) |> 
+          select(-any_of(c("id", "ID")))
+        # print(dat)
+        
+        # Generate T, y
+        outcomes <- sim_surv_outcomes(
+          beta_sim, 
+          dat, 
+          shape = 1.5, 
+          scale = scale,
+          cens_exp_rate = NA,
+          time_cutoff = t0,
+          cens_method = "none"
+        ) |> 
+          mutate(min_time = pmin(eventtime, rep(t0, times = nrow(dat))))
+        
+        return(
+          list(
+            X = func_data$X,
+            epsilon = func_data$epsilon,
+            Z = scalar_data,
+            y = outcomes
+          )
+        )
+      }
+    )
+    
+    list(
+      scale = scale,
+      cens_scale = cens_scale,
+      data = data
+    )
+  }
+)
+# saveRDS(data_list.tte, "grid_mueller_data_func.rds")
+```
+
+
+```{r}
+
+scale = 0.5
 cens_scale = 0.1
 
-data_nocensoring <- lapply(
+data_noscalar <- lapply(
   1:k,
   function(x) {
     # Generate X(t)
@@ -1581,7 +1775,7 @@ data_nocensoring <- lapply(
     dat <- cbind(
       intercept = rep(1, ncol(func_data$epsilon)),
       scalar_data,
-      func_data$epsilon
+      tibble(func_data$epsilon)
     ) |> 
       select(-any_of(c("id", "ID")))
     # print(dat)
@@ -1608,23 +1802,25 @@ data_nocensoring <- lapply(
     )
   }
 )
+
+# data_noscalar[[1]]$Z
 ```
 
 
 ```{r}
 rbind(
   status = 
-    lapply(data_nocensoring,
+    lapply(data_noscalar,
            function(dat) dat$y$status |> mean()) |> 
     unlist() |> 
     summary(),
   eventtime = 
-    lapply(data_nocensoring,
+    lapply(data_noscalar,
            function(dat) dat$y$eventtime |> summary()) |> 
     bind_rows() |> 
     colMeans(),
   cens_rate = 
-    lapply(data_nocensoring,
+    lapply(data_noscalar,
            function(dat) dat$y$cens_status |> mean()) |> 
     unlist() |> 
     summary()
@@ -1634,45 +1830,143 @@ rbind(
 ### Fit models
 
 ```{r}
-est_list.tte_nocensoring <- lapply(
-  1:k,
-  function(i) {
-    data_for_params <- data_nocensoring[[i]]
-    
-    scalar_data <- cbind(
-      # intercept = rep(1, nrow(data_for_params$Z)),
-      data_for_params$Z |> select(-ID)
-    )
-    
-    tryCatch(
-      mod_results <- fit_cens_fglm.with_basis(
-        scalar_design_matrix = scalar_data, 
-        functional_design_matrix = data_for_params$X,
-        outcome_matrix = data_for_params$y,
-        use_weights = TRUE,
-        func_dim = p0,
-        verbose = FALSE
-      ),
-      error = function(e) {
-        # print(e)
-        mod_results <- NA
-      }
-    )
-    
-    return(mod_results)
-  }
+
+system.time(
+  grid_est_list.tte.nocens <- lapply(data_noscalar.grid,
+         function(x) {
+           print(paste0("scale ", x$scale))
+           # print(paste0("cens_scale ", x$cens_scale))
+           
+           est_list.tte <- lapply(
+             1:k,
+             function(i) {
+               data_for_params <- x$data[[i]]
+               
+               scalar_data <- cbind(
+                 intercept = rep(1, nrow(data_for_params$Z)),
+                 data_for_params$Z |> select(-ID)
+               )
+              
+               tryCatch(
+                 mod_results <- fit_cens_fglm.with_basis(
+                   scalar_design_matrix = scalar_data, 
+                   functional_design_matrix = data_for_params$X,
+                   outcome_matrix = data_for_params$y,
+                   use_weights = TRUE,
+                   func_dim = p0,
+                   verbose = FALSE
+                 ),
+                 error = function(e) {
+                   # print(e)
+                   mod_results <- NA
+                 }
+               )
+
+               return(mod_results)
+             }
+           )
+           # saveRDS(est_list.tte,
+           #         paste0("grid_mueller_ests_scale", x$scale,
+           #                "_censscale", x$cens_scale,
+           #                ".rds"))
+         }
+  )
 )
+
+# est_list.tte_noscalar <- lapply(
+#   1:k,
+#   function(i) {
+#     data_for_params <- data_noscalar[[i]]
+#     
+#     scalar_data <- cbind(
+#       intercept = rep(1, nrow(data_for_params$Z))#,
+#       # data_for_params$Z |> select(-ID)
+#     )
+#     
+#     tryCatch(
+#       mod_results <- fit_cens_fglm.with_basis(
+#         scalar_design_matrix = scalar_data, 
+#         functional_design_matrix = data_for_params$X,
+#         outcome_matrix = data_for_params$y,
+#         use_weights = TRUE,
+#         func_dim = p0,
+#         verbose = FALSE
+#       ),
+#       error = function(e) {
+#         # print(e)
+#         mod_results <- NA
+#       }
+#     )
+#     
+#     return(mod_results)
+#   }
+# )
+
+
+# data_nocensoring[[1]]$y
+```
+
+```{r}
+# est_list.tte_nocensoring[[1]]$weights |> summary()
 ```
 
 
 ### Bias in parameters
 
 ```{r}
+bias_frame_grid <- data.frame()
+
+cumu_baseline <- function(t, scale, shape) {
+  scale * t ^ shape
+}
+
+
+for (i in 1:length(grid_est_list.tte.nocens)) {
+  est_list.tte <- grid_est_list.tte.nocens[[i]]
+  data_list <- data_noscalar.grid[[i]]
+  
+  betas <- lapply(est_list.tte, function(x) x$coef)
+  beta_frame <- as.data.frame(do.call(cbind, betas)) |> t()
+  colnames(beta_frame) <- names(beta_sim)
+  
+  bias_frame <- beta_frame - rep(beta_sim[1:ncol(beta_frame)], 
+                                 each = nrow(beta_frame))
+  bias_frame <- bias_frame |> 
+    as_tibble() |> 
+    pivot_longer(everything(),
+                 names_to = "predictor",
+                 values_to = "bias") |> 
+    mutate(
+      scale = data_list$scale,
+      # cens_scale = data_list$cens_scale,
+      predictor = factor(predictor, levels = unique(predictor))
+      ,
+      log_lambda = log(cumu_baseline(5, scale, 1.5)),
+      bias_adjusted = ifelse(predictor == "V1", bias - log_lambda, bias)
+    )
+  
+  bias_frame_grid <- rbind(bias_frame_grid, bias_frame)
+}
+
+
+bias_frame_grid |> 
+  ggplot() +
+  geom_boxplot(aes(x = predictor, y = bias)) +
+  geom_boxplot(aes(x = predictor, y = bias_adjusted), color = "blue") +
+  facet_grid(cols = vars(scale),
+             labeller = label_both) +
+  labs(
+    title = "Bias in individual parameters beta_j"
+  )
+```
+
+
+```{r}
 ### Bias in parameters
 
-betas <- lapply(est_list.tte_nocensoring, function(x) x$coef)
+
+betas <- lapply(est_list.tte_noscalar, function(x) x$coef)
 beta_frame <- as.data.frame(do.call(cbind, betas)) |> t()
-# colnames(beta_frame) <- names(c(beta_0, func_beta_real))
 colnames(beta_frame) <- names(beta_sim)
 
 bias_frame <- beta_frame - rep(beta_sim[1:ncol(beta_frame)], 
@@ -1686,7 +1980,9 @@ bias_frame <- bias_frame |>
                values_to = "bias")
 
 bias_frame |> mutate(
-    predictor = factor(predictor, levels = unique(predictor))
+    predictor = factor(predictor, levels = unique(predictor)),
+    log_lambda = log(cumu_baseline(5, scale, 1.5)),
+    bias = ifelse(predictor == "V1", bias - log_lambda, bias)
   ) |> 
   ggplot() +
   geom_boxplot(aes(x = predictor, y = bias))+
@@ -1694,7 +1990,6 @@ bias_frame |> mutate(
     title = "Bias in individual parameters beta_j"
   )
 ```
-
 
 ## Simulate binomial outcomes for scalar and functional predictors
 
