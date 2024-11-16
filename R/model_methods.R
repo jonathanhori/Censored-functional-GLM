@@ -48,6 +48,44 @@ estimate_sigma_sq <- function(mu,
   
 }
 
+# cumulative baseline hazard
+breslow <- function(dat,
+                    coef,
+                    outcome,
+                    eval_time = Inf) {
+  ordered_cens_status <- outcome[order(outcome$eventtime), 
+                                 c("eventtime", "cens_status")]
+  distinct_time <- ordered_cens_status$eventtime
+  time_observed <- 1 - ordered_cens_status$cens_status 
+  
+  # lp_nointercept <- dat %*% coef
+  lp_nointercept <- dat[, 2:ncol(dat)] %*% coef[2:length(coef)]
+  
+  H = rep(0, length(distinct_time))
+  for (i in 1:length(distinct_time)) {
+    t = distinct_time[i]
+    observed = time_observed[i]
+    
+    eta_t = lp_nointercept[outcome$eventtime >= t] # unordered, for subjects still at risk
+    H[i] = observed / sum(exp(eta_t))
+  }
+  
+  tab <- bind_cols(
+    eventtime = distinct_time, 
+    H_t = cumsum(H),
+    cens_status = ordered_cens_status$cens_status
+  )
+  
+  list(
+    tab = tab,
+    at_eval = tab |> 
+      filter(eventtime <= eval_time) |> 
+      arrange(desc(eventtime)) |> 
+      slice_head(n = 1) |> 
+      pull(H_t)
+  )
+}
+
 
 calc_D <- function(data_matrix,
                    gprime,
@@ -757,7 +795,8 @@ confint_fglm <- function(object,
                          parm = "beta",
                          func_basis = NA,
                          level = 0.95) {
-  Theta <- object$Theta
+  Theta <- object$Var_est
+  # Theta <- object$Theta
   X <- object$fitdata$X
   betahat <- object$coef
   if (all(is.na(func_basis)) & parm == "beta") {
