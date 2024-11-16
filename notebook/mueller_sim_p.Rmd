@@ -1,0 +1,618 @@
+---
+title: "Functional GLMs for Time-to-event Data"
+author: "Jonathan Hori"
+date: "2024-09-05"
+
+knit: (function(inputFile, encoding) {
+      out_dir <- "../html";
+      if(!file.exists(out_dir)) {   dir.create(out_dir) };
+      rmarkdown::render(inputFile,
+                        encoding=encoding,
+                        output_dir=file.path(dirname(inputFile), out_dir))})
+
+output: 
+  html_document:
+    toc: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+
+```{r message=FALSE}
+library(fda)
+library(fdapace)
+library(pracma)
+library(prodlim)
+library(tidyverse)
+library(Matrix)
+```
+
+
+```{r}
+library(ggplot2)
+library(simsurv)
+library(geepack)
+library(CalibrationCurves)
+library(ggpubr)
+
+library(survival)
+```
+
+
+```{r}
+source("../R/model_methods.R")
+source("../R/data_methods.R")
+source("../R/sim_methods.R")
+```
+
+```{r}
+set.seed(123)
+```
+
+
+```{r}
+cumu_baseline <- function(t, scale, shape) {
+  scale * t ^ shape
+}
+```
+
+
+**11/14/24**
+
+- Intercept in model
+    - Binomial (Müller) model: $logistic(E(Y))$ when $\varepsilon_j = 0 \ \forall j \Leftarrow X(t) = 0$ (or constant $X(t)$ if using even periods for sin)
+    - With scalar predictors: When all predictors are 0 
+    - With time-to-event outcomes: Same. ALSO from proportional odds model, $\beta_0 = logit(F(t|X) - log\Lambda_0(t) - \tilde X'\tilde\beta$
+    - Condtional on U (and T) we have an implied intercept:
+    
+$$
+\beta_0 = -\log\lambda - \log\frac{u}{1 - u} - v \log T - \tilde X'\tilde\beta
+$$
+
+  - This implied intercept is unbiased.
+  - In context of proportional odds model:
+  
+$$
+P(y = 1|X) = P(t < t_0 | X) = F(t_0|X) = logistic(\log\Lambda_0(t_0) + \beta_0 + \tilde X\tilde\beta) = logistic(X\beta) \\
+\log\Lambda_0(t_0) + \beta_0 = \hat\beta_0 ?
+$$
+
+  - Without censoring, $\hat\beta_0 - \log\Lambda_0(t_0) = \hat\beta_0 - \lambda t_0^v$ is unbiased
+
+**11/4/24**
+
+- Identified bug in calculation of $\varepsilon_j^*$ causing error in functional parameter estimation and bias in $\beta(t)$. Now $\varepsilon_j^* = \varepsilon_j$
+- Now can replicate Müller simulations exactly
+- Remaining problem in bias in intercept with time-to-event outcomes
+  - $\eta = \beta_0 + \sum_{j = 1}^p \epsilon_j^*\beta_j$
+- $Var(\hat\beta)$ in GEE package vs. here
+  - Average difference in $\hat\sigma^2$ is 5.53e-09
+  - Difference between $\hat\Theta$ and GEE output
+  - Covariance matrix used in updates of $\beta_j$ ($(X'WX)^{-1}$) **is close** GEE output. Average difference between entries on order of -4.99e-05. And $VV^{-1} \neq I$:
+
+```
+                [,1]     [,2]     [,3]      [,4]
+intercept  0.99893 -0.02319 -0.01445 -0.003488
+sin1      -0.01891  0.95899 -0.01303  0.004505
+sin2      -0.05145 -0.04204  1.00430 -0.006314
+sin3      -0.04317  0.03183 -0.01619  1.038861
+```
+  - But $\hat\Theta = \hat I_\beta \hat\Gamma_\beta^{-1}\hat I_\beta$ does not match, seems to be due an extra factor of $1 / n$ not present in $(X'WX)^{-1}$.
+
+**10/28/24**
+
+- Refactor fitting function to perform functional expansion within model, streamlines simulations. Dimension is intrinsic to model anyway.
+- Seem to have resolved problem with inversion of information matrix. 
+    - Observed:
+        - While scalar and functional coefficients stay roughly fixed, the intercept blows up. 
+        - Predictions uniformly approached 1 for all subjects
+    - Didn't seem to be an issue with code, but did not specify $t0$ in outcome simulation. All subjects who were not censored had recorded event.
+    - Problem **remains** for very high event rate (close to 1) 
+
+- Simulation results with scalar and functional predictors and survival outcomes
+    - Bias in intercept persists depending on event and censoring rates.
+    - Predictions are biased for corresponding models.
+    - For binomial outcomes: Mostly unbiased esimates
+    
+- Todo:
+    - Check confidence intervals for $\beta(t)$, they seem too wide
+    - Investigate bias:
+        - With time-to-event outcomes
+
+
+## Simulation
+
+**Functional predictors and coefficients**
+
+Follow the approach from Müller & Stadtmüller (2005). With $p_0 = 20$, $t = [0, 1]$ spaced 0.05:
+
+1. Simulate $\epsilon_j\sim N(0, 1/j^2), \ j = 1, \dots, p_0$
+2. Create functional basis elements $\rho_j = \sqrt{2}\sin(\pi j t)$
+3. Calculate $X_i(t) = \sum_{j = 1}^{20} \epsilon_j \rho_j(t)$
+4. Determine scalar coefficients $\beta = [1, 1, 0.5, 0.33, 0, \cdots, 0]$. I.e. $\beta_0 = 1, \beta_j = 1/j, \ 1\leq j\leq 3, \beta_j = 0, \ j > 3$
+5. Calculate $\beta(t) = \sum_{j = 1}^{20} \beta_j \rho_j(t)$
+
+**Scalar predictors**
+
+Three scalar predictors are simulated:
+
+$$
+X_1 \sim Bern(0.75) \\
+X_2 \sim Bern(0.1) \\
+X_3 \sim N(0, 1)
+$$
+
+The coefficients for these predictors are $[0.5, -0.2, 0.2]$
+
+Across scalar and functional predictors, the final coefficients to recover are $\beta_{0:6} = [1, 0.5, -0.2, 0.2, 1, 0.5, 0.33]$ with functional expansion having dimension 3.
+
+Either bernoulli or time-to-event outcomes are simulated:
+
+**Bernoulli outcomes**
+
+- Probability of outcome $\mu_i = g(x_i'\beta) = g(\beta_0 + \theta'\beta_{1:3} + \varepsilon_{1:3}'\beta_{4:7})$ where $\epsilon_j$ are Normally distributed as above. 
+
+**Time to event outcomes**
+
+- Generate survival times from proportional odds model $logit\{F(t|X)\} = \log\Lambda_0(t) + X\beta$. The corresponding survival function is $\frac{1}{1 + \Lambda_0(t)\exp(X\beta)}$
+  - Use Weibull baseline hazard (shape parameter $\nu$ and scale parameter $\lambda$) with inverse cumulative hazard $\Lambda_0^{-1}(x) = (\lambda^{-1}x)^{1/\nu}$. If $U = S(t|X) \sim Unif(0, 1)$, we simulate survival times as: 
+    
+$$
+T = \left[\lambda^{-1}\frac{1-u}{u}\exp(-\eta)\right]^{1/\nu}
+$$
+    
+- Censoring times sampled from exponential distribution.
+- Given the simulated uniform random variable $U$, the cumulative baseline hazard is 
+$$
+\Lambda_0(T) = \frac{1 - u}{u}\exp(-X\beta)
+$$
+
+There is an implied intercept given by 
+$$
+\beta_0
+$$
+
+Events are recorded (`status = 1`) if $T_i \leq t_0 \ \& \ T_i \leq C_i$.
+
+Subjects are censored (`cens_status = 1`) with no event (`status = 0`) if 
+$C_i < T_i \ \& \ C_i\leq t_0$. 
+
+Observe (`status`, `cens_status`, `eventtime`), with eventtime $= min(T_i, C_i)$ 
+
+
+## Example
+```{r}
+set.seed(123)
+
+n = 2000
+p0 = 20
+times <- seq(0, 1, by = 0.05)
+
+# Beta
+func_beta_real <- 1 / 1:p0
+func_beta_real[4: p0] <- 0
+beta_0 <- 1
+c(beta_0, func_beta_real)
+
+func_beta_real
+
+# Basis elements
+func_basis_0 <- create_basis(p0, 
+                           times,
+                           "sin") 
+
+func_basis_0
+
+beta_t <- func_basis_0 %*% func_beta_real
+beta_t
+
+# Simulate data
+fdata <- simulate_functional_dataset.binom(n,
+                                     p0,
+                                     times,
+                                     func_basis_0,
+                                     c(beta_0, func_beta_real),
+                                     "binomial"
+)
+
+fdata$X |> head()
+
+fdata$epsilon |> head()
+
+fdata$y |> head()
+```
+
+
+
+```{r}
+# # Final data for analysis.  Bind with outcome
+# sim_data <- fdata$X |>
+#   inner_join(fdata$y, by = "ID") 
+#   pivot_wider(names_from = time, values_from = value) |>
+#   bind_cols(binom_outcome) |>
+#   pivot_longer(cols = -c(ID, status),
+#                names_to = "time",
+#                values_to = "value") |>
+#   mutate(time = as.numeric(time))
+# 
+# sim_data |> print()
+
+```
+
+```{r}
+beta_t_frame <- as.data.frame(beta_t) |> 
+  mutate(time = times) |> 
+  print()
+```
+
+
+```{r}
+fdata$X |>
+  inner_join(fdata$y, by = "ID") |> 
+# medfly25 |> 
+  filter(ID %in% sample(unique(ID), 10)) |> 
+  ggplot() + 
+  geom_line(aes(x = time,
+                  y = value, 
+                group = ID,
+                colour = status
+                ), linetype = 2) +
+  geom_smooth(aes(x = time,
+                  y = value)) +
+  geom_line(aes(x = time, y = V1),
+            data = beta_t_frame,
+            color = "red") +
+  labs(x = "Time",
+       y = "Value",
+       title = "Functional data simulated from Müller approach")
+```
+
+
+### Data processing for analysis
+
+**Determine values of orthonormal basis for $L^2(dw)$**
+Alternate choices for basis:
+
+- With $p = 5$, we have the fourier basis $\{1, \sqrt{2}\sin(2\pi t), \sqrt{2}\cos(2\pi t), \sqrt{2}\sin(2\pi 2t), \sqrt{2}\cos(2\pi 2t)\}$. The function `fda::fourier` by default creates an odd number of basis functions.
+- Alternatively, we can use a sin basis $\rho_j = \sqrt{2}\sin(\pi j t)$.
+
+Todo: determine approach for eigenfunction estimation. 
+- Using subsample? If computation is too intensive.
+- Censoring not necessary to account for, since functional data all measured prior to landmarking. But interest in a landmark time moving closer to censoring time?
+- Bspline as eigenfunction estimator.
+- Compared to Bspline as smoothing $X(t)$.
+
+Evaluate this basis for $t\in[0, 1]$.
+
+
+### Compute functional predictors
+
+Calculate $\varepsilon_j^{(i)} = \int X_i(t) \rho_j(t) d w(t) = \int X_i(t) \rho_j(t) dt$ using trapezoidal integration.
+
+Todo: function needs to be updated to not use tidyverse syntax for large datasets.
+
+```{r}
+p = 3
+
+# Choose dataset
+data <- fdata$X
+
+func_basis <- create_basis(p, 
+                           unique(data$time),
+                           "sin") 
+fpreds <- process_functional_data(data$ID,
+                                  data$time,
+                                  data$value,
+                                  func_basis)
+
+
+mod_data_functional <- bind_cols(
+      # status = fdata$y,
+      intercept = rep(1, nrow(fpreds)),
+      fpreds |> select(-id)
+    )
+
+mod_data_functional |> head()
+
+```
+
+Note that the calculated $\epsilon_j^*$ does not match the simulated $\epsilon_j$
+
+```{r}
+
+# fdata$epsilon #|> summary(0) 
+# epsilon_j |> t() #|> summary()
+```
+
+
+### Estimate $\beta$ coefficients
+
+
+```{r}
+
+# Fit Müller model
+mod_results <- fit_cens_fglm(
+  mod_data_functional,
+  fdata$y, #mod_data_functional |> select(status),
+  step = 0.1,
+  weights = FALSE
+)
+
+print(paste0("# Iterations: ", mod_results$n_iter, 
+             ", AIC: ", mod_results$aic))
+
+bind_cols(
+  param = rownames(mod_results$coef),
+  beta_hat = mod_results$coef,
+  # beta_real = betas_real
+  beta_real = c(beta_0, func_beta_real[1:p])
+  ) |> 
+  mutate(bias = beta_hat - beta_real,
+         bias_over_betareal = bias / beta_real)
+
+```
+
+We verify the obtained results are the same as those from other `gee` packages:
+```{r}
+gee_data <- bind_cols(fdata$y, mod_data_functional) #|> 
+
+gee_data |> head()
+
+geeglm(status ~ sin1 + sin2 + sin3, family = binomial, data = gee_data, 
+       id = ID)
+```
+
+
+Compare true vs estimated parameter functions
+```{r}
+data.frame(
+  beta_t_frame,
+  beta_t_hat = func_basis %*% mod_results$coef[2:length(mod_results$coef)]
+  ) |>
+  ggplot() +
+  geom_line(aes(x = time,
+                y = V1), color = "red") +
+  geom_line(aes(x = time,
+                y = beta_t_hat), color = "blue") +
+  labs(title = "True beta(t) in red vs. estimated beta(t) in blue")
+
+```
+
+
+
+
+
+## Evaluate for values of p
+
+With the specified values of $\beta_j$, we should have that the true value for the functional decomposition is 3. As noted in Müller, this value should be able to minimize the AIC of the fitted models.
+
+### For binomial outcomes
+
+```{r}
+# Process functional predictors given p
+data <- fdata$X
+mod_data_forp <- lapply(
+  1:20,
+  function(p) {
+    func_basis <- create_basis(p, 
+                               unique(data$time),
+                               "sin") 
+    fpreds <- process_functional_data(data$ID,
+                                      data$time,
+                                      data$value,
+                                      func_basis)
+    mod_data_functional <- bind_cols(
+      status = fdata$y,
+      intercept = rep(1, nrow(fpreds)),
+      fpreds |> select(-id)
+    )
+  }
+)
+
+X <- as.matrix(mod_data_forp[[20]] |> select(-any_of(c("status", "ID")))) 
+eigen(t(X) %*% X)
+
+# Fit model
+mod_fits <- lapply(
+  1:19,
+  function(p) {
+    print(p)
+    mod_results <- fit_cens_fglm(
+      mod_data_forp[[p]] |> select(-any_of(c("status", "ID"))),
+      mod_data_forp[[p]] |> select(status),
+      step = 0.1,
+      weights = FALSE#,
+      # verbose = TRUE
+    )
+  }
+)
+
+
+# Gather AICs
+bind_cols(
+  p = 1:19,
+  aic = lapply(mod_fits,
+       function(x) x$aic) |> unlist()
+) |> 
+  ggplot() +
+  geom_line(aes(x = p, y = aic)) +
+  labs(title = "AIC for fitted model given functional dimension")
+```
+
+```{r}
+bind_cols(
+  p = 1:19,
+  aic = lapply(mod_fits,
+       function(x) x$aic) |> unlist()
+)
+```
+
+
+```{r}
+lapply(1:19,
+       function(p) {
+         func_basis <- create_basis(p, 
+                               unique(data$time),
+                               "sin") 
+         bind_cols(
+           p = rep(p, times = nrow(func_basis)),
+           time = unique(data$time),
+           beta_t = func_basis %*% mod_fits[[p]]$coef[2:length(mod_fits[[p]]$coef)],
+           beta_t_real = func_basis_0 %*% func_beta_real
+           )
+       }
+) |> 
+  bind_rows() |> 
+  ggplot() +
+  geom_line(aes(x = time,
+                y = beta_t_real), color = "red") +
+  geom_line(aes(x = time, 
+                y = beta_t), color = "blue") +
+  facet_grid(cols = vars(p))
+```
+
+### For time-to-event outcomes
+
+```{r}
+
+
+n = 2000
+p_sim = 20
+p0 = 3
+times <- seq(0, 1, by = 0.05)
+t0 = 5
+# 
+# Beta
+func_beta_real <- 1 / 1:p_sim
+func_beta_real[4: p_sim] <- 0
+beta_0 <- 1
+# c(beta_0, func_beta_real)
+scalar_beta_real <- c(0.5, -0.2, 0.2)
+
+# # Basis elements for creation of real data
+func_basis_sim <- create_basis(p_sim,
+                             times,
+                             "sin")
+
+# # Basis elements for true dimension = 3 (number of nonzero functional coefficients)
+# func_basis_0 <- create_basis(p0,
+#                              times,
+#                              "sin")
+
+# True beta(t) - from 20 basis elements, final 17 are given no weight
+beta_t <- func_basis_sim %*% func_beta_real
+
+
+beta_sim <- c(beta_0, scalar_beta_real, func_beta_real)
+beta_sim
+```
+
+```{r}
+set.seed(123)
+# Process functional predictors given p
+func_data <- simulate_functional_dataset(n,
+                                         p_sim,
+                                         times,
+                                         func_basis_sim
+)
+
+# Generate Z
+scalar_data <- simulate_binomial_dataset(n)
+
+dat <- cbind(
+  intercept = rep(1, ncol(func_data$epsilon)),
+  scalar_data,
+  func_data$epsilon
+) |> 
+  select(-any_of(c("id", "ID")))
+
+# Generate T, y
+outcomes <- sim_surv_outcomes(
+  beta_sim, 
+  dat, 
+  shape = 1.5, 
+  scale = 0.05,
+  cens_exp_rate = 0.1,
+  time_cutoff = t0
+) |> 
+  mutate(min_time = pmin(eventtime, rep(t0, times = nrow(dat))))
+    
+mod_data_forp <- list(
+      X = func_data$X,
+      Z = scalar_data,
+      y = outcomes
+    )
+
+# mod_data_forp$X
+```
+
+
+```{r}
+# Fit model
+mod_fits <- lapply(
+  1:20,
+  function(p) {
+    print(p)
+    # data_for_params <- mod_data_forp[[p]]
+    
+    scalar_data <- cbind(
+      intercept = rep(1, nrow(mod_data_forp$Z)),
+      mod_data_forp$Z |> select(-ID)
+    )
+    tryCatch(
+      mod_results <- fit_cens_fglm.with_basis(
+        scalar_design_matrix = scalar_data, 
+        functional_design_matrix = mod_data_forp$X,
+        outcome_matrix = mod_data_forp$y,
+        use_weights = TRUE,
+        func_dim = p,
+        verbose = FALSE
+      ), 
+      error = function(e) {
+        print(e)
+        NA
+      }
+    )
+    
+  }
+)
+is.na(mod_fits)
+mod_fits <- mod_fits[!is.na(mod_fits)]
+
+# Gather AICs
+bind_cols(
+  p = 1:19,
+  aic = lapply(mod_fits,
+       function(x) x$aic) |> unlist()
+) |> 
+  ggplot() +
+  geom_line(aes(x = p, y = aic)) +
+  labs(title = "AIC for fitted model given functional dimension")
+```
+
+```{r}
+lapply(1:19,
+       function(p) {
+         npred <- length(mod_fits[[p]]$coef)
+         nfunc <- ncol(mod_fits[[p]]$f_basis)
+         
+         func_basis <- mod_fits[[p]]$f_basis
+         
+         bind_cols(
+           p = rep(p, times = nrow(func_basis)),
+           time = unique(data$time),
+           beta_t = func_basis %*% mod_fits[[p]]$coef[(npred - nfunc + 1):npred],
+           beta_t_real = func_basis_sim %*% func_beta_real
+           )
+       }
+) |> 
+  bind_rows() |> 
+  ggplot() +
+  geom_line(aes(x = time,
+                y = beta_t_real), color = "red") +
+  geom_line(aes(x = time, 
+                y = beta_t), color = "blue") +
+  facet_grid(cols = vars(p))
+```
