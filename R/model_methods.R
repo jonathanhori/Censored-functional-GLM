@@ -1,14 +1,16 @@
 
 
 calc_ipc_weights <- function(cens_dist_estimator,
-                             cens_status_col, 
+                             # cens_status_col, 
+                             numerator,
                              min_time_col) {
   ghat_t <- predict(cens_dist_estimator, 
                     times = as.matrix(min_time_col),
                     level.chaos = 2,
                     type = "surv")
   list(
-    "weights" = (1 - cens_status_col) / ghat_t,
+    # "weights" = (1 - cens_status_col) / ghat_t,
+    "weights" = numerator / ghat_t,
     # "weights" = cens_status_col / ghat_t,
     "ghat_t" = ghat_t
   )
@@ -439,8 +441,8 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
     km_est <- prodlim(Hist(eventtime, cens_status) ~ 1, 
                       data = as.data.frame(y))
     weight_obj <- calc_ipc_weights(km_est,
-                                   y[, "cens_status"],
-                                   # y[, "weight_numerator"],
+                                   # y[, "cens_status"],
+                                   y[, "weight_numerator"],
                                    y[, "min_time"])
     weights <- weight_obj$weights #[, 1]
     ghat_t <- weight_obj$ghat_t

@@ -1,7 +1,7 @@
 
 
 
-weib_time <- function(eta, shape, scale) {
+po_time <- function(eta, shape, scale) {
   # simulating times from proportional odds model with weibull baseline hazard
   n <- length(eta)
   u <- runif(n)
@@ -22,17 +22,15 @@ sim_surv_outcomes <- function(betas_real, data,
                               scale = 1, 
                               # cens_scale_diff = 1,
                               cens_exp_rate = 0.1,
-                              time_cutoff = Inf,
+                              time_cutoff = Inf, # defines y
                               time_max = Inf,
                               cens_method = "random") {
   eta <- as.matrix(data) %*% betas_real
   n <- length(eta)
   
-  time_sim <- weib_time(eta, shape, scale)
+  time_sim <- po_time(eta, shape, scale)
   times_actual <- time_sim$time[, 1]
   unif_var <- time_sim$u
-  # time_cens <- weib_time(eta, shape, scale + cens_scale_diff)[, 1]
-  # print(times_actual)
   
   if (cens_method == "none") {
     # print("No censoring applied, time_obs = times_actual")
@@ -43,34 +41,19 @@ sim_surv_outcomes <- function(betas_real, data,
     cens_status <- as.numeric(time_max <= times_actual)
 
   } else if (cens_method == "random") {
+    # C_i from exponential distribution
     time_cens <- rexp(n, rate = cens_exp_rate)
-    # time_cens <- pmax(times_actual, time_cens)
-    time_obs <- pmin(times_actual, time_cens)
+    time_obs <- pmin(times_actual, time_cens) # T_i tilde
     
+    # T_i <= C_i
+    outcome_observed <- as.numeric(times_actual <= time_cens) # Delta_i
     
-    # status <- as.numeric(times_actual <= time_cutoff & 
-    #                        times_actual <= time_cens) # ensure uncensored
-    # 
-    cens_status <- as.numeric(time_cens <= times_actual &
-                                time_cens <= time_cutoff)
-    
-
-    outcome_observed <- as.numeric(times_actual <= time_cens)
-    # cens_status <- 1 - outcome_observed
-    
-    observed_time_by_t0 <- pmin(times_actual, time_cutoff)
-    # 5-year risk of death, only care about events < t_0
-    # t_0 = 5, (T_i = 8, y_i = 1, C_i = 10, \tilde T_i = 5). but min(T_i, C_i) > t_0 ==> y_i = 0
-    # observed_time_by_t0 = 5
-    # weight_numerator = 1
-    weight_numerator <- as.numeric(observed_time_by_t0 <= time_cens)
-    
-    status <- as.numeric(time_obs <= time_cutoff,
+    # observe status: Delta_i * (T_i tilde <= t0 <==> delta_i)
+    status <- as.numeric(time_obs <= time_cutoff &
                          outcome_observed == 1)
-    # uncensored_with_event <- as.numeric(times_actual <= time_cens,
-    #                                 time_cutoff <= time_cens
     
-    
+    cens_status <- 1 - outcome_observed
+
   } 
   # else if (cens_method == "fixed") {
   #   time_cens <- rep(time_cutoff, n)
@@ -95,6 +78,8 @@ sim_surv_outcomes <- function(betas_real, data,
             # weight_numerator = weight_numerator
             )
 }
+
+
 
 simulate_functional_outcomes <- function(num, data, betas_real,
                                          shape = 2,

@@ -57,3 +57,17 @@ process_functional_data <- function(ids,
   return(functional_preds)
   
 }
+
+process_surv_outcomes <- function(surv_data,
+                                  time_cutoff) {
+  # surv_data should have cols: eventtime, status, cens_status
+  observed_time_by_t0 <- pmin(surv_data$eventtime, time_cutoff)
+  
+  # weight_numerator <- as.numeric(observed_time_by_t0 <= time_cens)
+  weight_numerator <- as.numeric(surv_data$eventtime <= time_cutoff) * 
+    (1 - surv_data$cens_status) + as.numeric(surv_data$eventtime > time_cutoff)
+  
+  cbind(surv_data, 
+        min_time = observed_time_by_t0,
+        weight_numerator = weight_numerator)
+}
