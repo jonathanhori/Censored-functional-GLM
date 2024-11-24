@@ -438,7 +438,8 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
     X <- X[!missing_rows, ]
     y <- y[!missing_rows, ]
     
-    km_est <- prodlim(Hist(eventtime, cens_status) ~ 1, 
+    km_est <- prodlim(Hist(eventtime, weight_numerator) ~ 1,
+    # km_est <- prodlim(Hist(eventtime, cens_status) ~ 1, # cens_status = 1 - Delta_i
                       data = as.data.frame(y))
     weight_obj <- calc_ipc_weights(km_est,
                                    # y[, "cens_status"],
@@ -724,7 +725,7 @@ fit_cens_fglm.with_basis.geeglm <- function(scalar_design_matrix = NA,
   ###########
   gee_data <- bind_cols(
     id = 1:n,
-    y,
+    status = y[, "status"],
     X
   ) |> 
     as.data.frame()
@@ -785,6 +786,7 @@ fit_cens_fglm.with_basis.geeglm <- function(scalar_design_matrix = NA,
     )
   )
 }
+
 
 ################################################################################
 predict_fglm <- function(object,
