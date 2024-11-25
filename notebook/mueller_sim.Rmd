@@ -61,13 +61,30 @@ cumu_baseline <- function(t, scale, shape) {
 
 ## Updates
 
+**Simulation description under Simulation below. **
+**Best simulation setting: "No intercept, With censoring, Time to event outcomes"**
+
 **11/25/24**
 
 - Compared different calculation of $\hat G()$ using:
     - $(\tilde T_i, \Delta_i)$ - original
     - $(\tilde T_i, 1 - \Delta_i)$ - correct
-    - $(\tilde T_i, w_i)$ - 
+    - $(\tilde T_i, w_i)$ - Incorrect
     - $(\min(\tilde T_i, t_0), w_i)$ - Infinite weights
+    
+Seemingly contradictory results
+    - Coefficient estimates match those from GEE when not applying weights
+    - Simulations without censoring have unbiased estimates
+    - Estimates from `mets::logitIPCW` are unbiased
+    - Censoring weights from my implementation match those from `logitIPCW`
+    - Weights cause `scale = cens_scale = 0.5` simulation to fail. Does not fail with `logitIPCW`
+
+Issue with estimation when `scale = cens_scale = 0.5` possibly related to bias?
+Todo:
+
+- Check results with only scalar predictors
+- Compare estimates with logitIPCW
+- Implement lava::NR setup
     
     
 **11/18/24**
@@ -1488,6 +1505,7 @@ system.time(
 # saveRDS(grid_est_list.tte.nointercept, "grid_mueller_ests_func_nointercept.rds")
 ```
 
+
 ```{r, echo = F}
 grid_est_list.tte.nointercept.weightnumerator <- lapply(
   list.files(
@@ -1506,8 +1524,6 @@ grid_est_list.tte.nointercept.1minuscens <- lapply(
   function(x) readRDS(x)
 )
 
-# grid_est_list.tte.nointercept.1minuscens[[1]][[4]]$n_iter
-
 grid_est_list.tte.nointercept.noweight <- lapply(
   list.files(
     path = "./mod_fits_noweight", 
@@ -1515,9 +1531,7 @@ grid_est_list.tte.nointercept.noweight <- lapply(
     full.names = TRUE),
   function(x) readRDS(x)
 )
-# grid_est_list.tte.nointercept.geeglm <- grid_est_list.tte.nointercept
 
-# grid_est_list.tte.nointercept <- grid_est_list.tte.nointercept[-length(grid_est_list.tte.nointercept)]
 ```
 
 
@@ -1587,112 +1601,23 @@ bias_frame_grid.noweight <- calc_bias_frame(
   grid_est_list.tte.nointercept.noweight,
   data_nointercept.grid
 )
-
-# bias_frame_grid.geeglm <- calc_bias_frame(
-#   grid_est_list.tte.nointercept.geeglm,
-#   data_nointercept.grid
-# )
-```
-
-
-```{r}
-# bias_frame_grid.1minuscens <- data.frame()
-# 
-# for (i in 1:length(grid_est_list.tte.nointercept.1minuscens)) {
-#   print(i)
-#   est_list.tte <- grid_est_list.tte.nointercept.1minuscens[[i]]
-#   data_list <- data_nointercept.grid[[i]]
-#   
-#   betas <- lapply(est_list.tte, function(x) x$coef)
-#   beta_frame <- as.data.frame(do.call(cbind, betas)) |> t()
-#   colnames(beta_frame) <- names(beta_sim)
-# 
-#   # log_lambdas = lapply(1:length(data_list$data),
-#   #                      function(rep) {
-#   #                        log(breslow(est_list.tte[[rep]]$fitdata$X,
-#   #                                    est_list.tte[[rep]]$coef,
-#   #                                    data_list$data[[rep]]$y)$at_eval)
-#   #                      }) |> unlist()
-#   
-#   subtract_frame <- rep(c(0, beta_sim[1:ncol(beta_frame)-1]), 
-#                         each = nrow(beta_frame)) |> 
-#     matrix(ncol = ncol(beta_frame))
-#   subtract_frame[, 1] <- subtract_frame[, 1] #+ log_lambdas
-#   
-#   bias_frame <- beta_frame - subtract_frame
-#   bias_frame <- bias_frame |> 
-#     as_tibble() |> 
-#     pivot_longer(everything(),
-#                  names_to = "predictor",
-#                  values_to = "bias") |> 
-#     mutate(
-#       scale = data_list$scale,
-#       cens_scale = data_list$cens_scale,
-#       predictor = factor(predictor, levels = unique(predictor))
-#       ,
-#       log_lambda = log(cumu_baseline(t0, scale, sim_shape)),
-#       bias_adjusted = ifelse(predictor == "V1", bias - log_lambda, bias)
-#     )
-#   
-#   # bias_frame_grid <- rbind(bias_frame_grid, bias_frame)
-#   bias_frame_grid.1minuscens <- rbind(bias_frame_grid.1minuscens, bias_frame)
-# }
-
-#########################
-# bias_frame_grid.weightnumerator <- data.frame()
-# 
-# for (i in 1:length(grid_est_list.tte.nointercept.weightnumerator)) {
-#   print(i)
-#   est_list.tte <- grid_est_list.tte.nointercept.weightnumerator[[i]]
-#   data_list <- data_nointercept.grid[[i]]
-#   
-#   betas <- lapply(est_list.tte, function(x) x$coef)
-#   beta_frame <- as.data.frame(do.call(cbind, betas)) |> t()
-#   colnames(beta_frame) <- names(beta_sim)
-# 
-#   # log_lambdas = lapply(1:length(data_list$data),
-#   #                      function(rep) {
-#   #                        log(breslow(est_list.tte[[rep]]$fitdata$X,
-#   #                                    est_list.tte[[rep]]$coef,
-#   #                                    data_list$data[[rep]]$y)$at_eval)
-#   #                      }) |> unlist()
-#   
-#   subtract_frame <- rep(c(0, beta_sim[1:ncol(beta_frame)-1]), 
-#                         each = nrow(beta_frame)) |> 
-#     matrix(ncol = ncol(beta_frame))
-#   subtract_frame[, 1] <- subtract_frame[, 1] #+ log_lambdas
-#   
-#   bias_frame <- beta_frame - subtract_frame
-#   bias_frame <- bias_frame |> 
-#     as_tibble() |> 
-#     pivot_longer(everything(),
-#                  names_to = "predictor",
-#                  values_to = "bias") |> 
-#     mutate(
-#       scale = data_list$scale,
-#       cens_scale = data_list$cens_scale,
-#       predictor = factor(predictor, levels = unique(predictor))
-#       ,
-#       log_lambda = log(cumu_baseline(t0, scale, sim_shape)),
-#       bias_adjusted = ifelse(predictor == "V1", bias - log_lambda, bias)
-#     )
-#   
-#   # bias_frame_grid <- rbind(bias_frame_grid, bias_frame)
-#   bias_frame_grid.weightnumerator <- rbind(bias_frame_grid.weightnumerator, bias_frame)
-# }
 ```
 
 
 ```{r}
 # bias_frame_grid.1minuscens
-bias_frame_grid.1minuscens |> 
+bias_allmod <- bind_rows(
+  bias_frame_grid.1minuscens |> mutate(method = "1 - Delta_i"),
+  bias_frame_grid.weightnumerator |> mutate(method = "w_i"),
+  bias_frame_grid.noweight |> mutate(method = "no weight")
+) 
+
+bias_allmod |> 
   ggplot() +
-  geom_boxplot(aes(x = predictor, y = bias)) +
-  geom_boxplot(aes(x = predictor, y = bias_adjusted), color = "blue") +
-  geom_boxplot(aes(x = predictor, y = bias_adjusted), color = "red", 
-               data = bias_frame_grid.weightnumerator) +
-  geom_boxplot(aes(x = predictor, y = bias_adjusted), color = "green",
-               data = bias_frame_grid.noweight) +
+  # geom_boxplot(aes(x = predictor, y = bias, color = method)) +
+  geom_boxplot(aes(x = predictor, y = bias_adjusted, color = method)) +
+               # data = bias_allmod |> filter(method == "no weight"),
+               # color = "black") +
   geom_text(data = summary_labels |> filter(rowname == "status"), 
             mapping = aes(x = Inf, y = -Inf, label = label),
             hjust   = 1.2,
@@ -1706,31 +1631,6 @@ bias_frame_grid.1minuscens |>
     subtitle = "Intercept adjusted by Weibull cumulative baseline \nShape = 1.0"
   )
 
-
-bias_frame_grid.noweight |> 
-  ggplot() +
-  geom_boxplot(aes(x = predictor, y = bias)) +
-  geom_boxplot(aes(x = predictor, y = bias_adjusted), color = "blue") +
-  geom_boxplot(aes(x = predictor, y = bias), color = "red",
-               data = bias_frame_grid.geeglm) +
-  geom_boxplot(aes(x = predictor, y = bias_adjusted), color = "green",
-               data = bias_frame_grid.geeglm) +
-  # geom_boxplot(aes(x = predictor, y = bias_adjusted), color = "red", 
-  #              data = bias_frame_grid.weightnumerator) +
-  # geom_boxplot(aes(x = predictor, y = bias_adjusted), color = "green", 
-  #              data = bias_frame_grid.noweight) +
-  geom_text(data = summary_labels |> filter(rowname == "status"), 
-            mapping = aes(x = Inf, y = -Inf, label = label),
-            hjust   = 1.2,
-            vjust   = -0.5) +
-  facet_grid(cols = vars(scale), rows = vars(cens_scale),
-             labeller = label_both,
-             scales = "free_y") +
-  ylim(-5, 5) +
-  labs(
-    title = "Bias in individual parameters beta_j",
-    subtitle = "Intercept adjusted by Weibull cumulative baseline \nShape = 1.0"
-  )
 ```
 
 Repeat using Breslow estimates for baseline hazard:
@@ -1842,15 +1742,12 @@ summary(fit)
 
 ```{r}
 library(riskRegression)
-working_data = data_nointercept.grid[[1]]$data[[1]]
-working_est = grid_est_list.tte.nointercept.1minuscens[[1]][[1]]
-
-# working_est$weights
-working_data$y
-```
+i = 3
+working_data = data_nointercept.grid[[i]]$data[[1]]
+print(c(data_nointercept.grid[[i]]$scale, data_nointercept.grid[[i]]$cens_scale))
+working_est = grid_est_list.tte.nointercept.1minuscens[[i]][[1]]
 
 
-```{r}
 # 1 - Delta_i
 km_est_1minusdelta <- prodlim(Hist(eventtime, cens_status) ~ 1, # cens_status = 1 - Delta_i
                   data = as.data.frame(working_data$y),
@@ -1860,16 +1757,19 @@ weight_obj_1minusdelta <- calc_ipc_weights(km_est_1minusdelta,
                                working_data$y[, "weight_numerator"],
                                working_data$y[, "min_time"])
 
-# Delta_i
-km_est_delta <- prodlim(Hist(eventtime, 1 - cens_status) ~ 1, # cens_status = 1 - Delta_i
+# plot(km_est_1minusdelta)
+
+# w_i
+km_est_weight_numerator <- prodlim(Hist(eventtime, weight_numerator) ~ 1, # cens_status = 1 - Delta_i
                   data = as.data.frame(working_data$y),
                   reverse = FALSE)
-weight_obj_delta <- calc_ipc_weights(km_est_delta,
+weight_obj_weight_numerator <- calc_ipc_weights(km_est_weight_numerator,
                                # y[, "cens_status"],
                                working_data$y[, "weight_numerator"],
                                working_data$y[, "min_time"])
+# plot(km_est_weight_numerator)
 
-# Stauts, reverse = T
+# Status, reverse = T
 km_est_reverse <- prodlim(Hist(eventtime, status) ~ 1, # cens_status = 1 - Delta_i
                   data = as.data.frame(working_data$y),
                   reverse = TRUE)
@@ -1877,31 +1777,179 @@ weight_obj_reverse <- calc_ipc_weights(km_est_reverse,
                                # y[, "cens_status"],
                                working_data$y[, "weight_numerator"],
                                working_data$y[, "min_time"])
+# plot(km_est_reverse)
 
-ipcw(
-  Surv(eventtime, cens_status) ~ 1,
-  data = working_data$y,
-  method = "marginal",
-  times = c(5),
-  subject.times = working_data$y$min_time,
-  lag = 0,
-  what = "IPCW.subject.times",
-  keep = c("times", "fit")
+
+# Status, reverse = T
+km_est_1minusstatus <- prodlim(Hist(eventtime, 1 - status) ~ 1, # cens_status = 1 - Delta_i
+                  data =as.data.frame(working_data$y),
+                  reverse = FALSE)
+weight_obj_1minusstatus <- calc_ipc_weights(km_est_1minusstatus,
+                               # y[, "cens_status"],
+                               working_data$y[, "weight_numerator"],
+                               working_data$y[, "min_time"])
+
+breg_fit <- logitIPCW(Event(eventtime, status) ~ 0 + .,
+       data = bind_cols(
+         working_data$y[, c("eventtime", "status")],
+         working_est$fitdata$X
+       ),
+       time = 5,
+       cens.weights = rep(1, n)
 )
 
-working_data$y$cens_status |> sum()
-```
-
-
-```{r}
 bind_cols(
   cens_status = weight_obj_1minusdelta$weights,
   status_reverse = weight_obj_reverse$weights,
-  minuscensstatus = weight_obj_delta$weights
-) |> 
-  mutate(match = cens_status == status_reverse) #|> 
+  one_minus_status = weight_obj_1minusstatus$weights,
+  weight_numerator = weight_obj_weight_numerator$weights,
+  breg = breg_fit$weights
+) #|> 
+  mutate(match = cens_status == status_reverse) |> 
   summary()
+  
+  
     
+```
+
+```{r, echo = F, eval = F}
+dat <- working_data$y[order(working_data$y$eventtime), ]
+dat
+
+ipw <- ipcw(
+  Surv(eventtime, status) ~ 1,
+  data = dat,
+  method = "marginal",
+  times = c(5),
+  subject.times = dat$min_time,
+  lag = 0,
+  # what = "IPCW.subject.times",
+  keep = c("times", "fit")
+)
+
+ipw#$IPCW.times
+bind_cols(
+  working_data$y,
+  oneminusdelta = weight_obj_1minusdelta$ghat_t,
+  status_reverse = weight_obj_reverse$ghat_t
+)
+weight_obj_1minusdelta$ghat_t
+
+working_data$y$cens_status |> sum()
+working_data$y
+bind_cols(
+  working_data$y[, c("eventtime", "status")],
+  working_est$fitdata$X
+)
+```
+
+### Check alternate package
+```{r}
+library(mets)
+
+system.time(
+  grid_est_list.tte.logitIPCW <- lapply(
+    data_nointercept.grid,
+    function(x) {
+      print(paste0("scale ", x$scale))
+      print(paste0("cens_scale ", x$cens_scale))
+      
+      est_list.tte <- lapply(
+        1:k,
+        function(i) {
+          data_for_params <- x$data[[i]]
+          
+          fpreds <- process_functional_data(data_for_params$X$ID,
+                                      data_for_params$X$time,
+                                      data_for_params$X$value,
+                                      func_basis_0)
+          
+          model_data <- cbind(
+            data_for_params$y[, c("eventtime", "status")],
+            intercept = rep(1, nrow(data_for_params$Z)),
+            data_for_params$Z |> select(-ID),
+            fpreds |> select(-id)
+          )
+          
+          tryCatch(
+            mod_results <- logitIPCW(Event(eventtime, status) ~ 0 + .,
+                      data = model_data,
+                      time = t0
+            ),
+            error = function(e) {
+              # print(e)
+              mod_results <- NA
+            }
+          )
+          
+          return(mod_results)
+        }
+      )
+      # saveRDS(est_list.tte,
+      #         paste0("grid_mueller_ests_scale", x$scale,
+      #                "_censscale", x$cens_scale,
+      #                ".rds"))
+    }
+  )
+)
+         
+```
+
+Calculate bias
+```{r}
+
+bias_frame_grid.logitIPCW <- calc_bias_frame(
+  grid_est_list.tte.logitIPCW,
+  data_nointercept.grid
+)
+
+
+bias_frame_grid.logitIPCW |> 
+  ggplot() +
+  geom_boxplot(aes(x = predictor, y = bias)) +
+  geom_boxplot(aes(x = predictor, y = bias_adjusted),
+               # data = bias_frame_grid.adjusted,
+               color = "blue") +
+  facet_grid(cols = vars(scale), rows = vars(cens_scale),
+             labeller = label_both) +
+  ylim(-5, 5) +
+  labs(
+    title = "Bias in individual parameters beta_j estimated from logitIPCW",
+    subtitle = "Adjusted by Weibull cumulative baseline"
+  )
+```
+
+
+
+
+Do the estimates from `logitIPCW` match otherwise?
+```{r}
+
+est_diff <- lapply(
+  1:length(grid_est_list.tte.nointercept.1minuscens),
+  function(i) {
+    lapply(1:k,
+           function(j) {
+             grid_est_list.tte.nointercept.1minuscens[[i]][[j]]$coef -
+               grid_est_list.tte.logitIPCW[[i]][[j]]$coef
+           }) #|> 
+      
+
+  }
+)
+
+lapply(
+  1:length(est_diff),
+  function(x) {
+    est_diff[[x]] |> bind_cols() |> t() |> as.data.frame() |> 
+      mutate(id = x) |> 
+      pivot_longer(-id)
+  }
+    ) |> bind_rows() |> 
+  ggplot() +
+  geom_boxplot(aes(x = name, y = value)) +
+  ylim(-5, 5) +
+  facet_wrap(~id)
 ```
 
 

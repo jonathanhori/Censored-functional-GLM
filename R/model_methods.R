@@ -8,6 +8,7 @@ calc_ipc_weights <- function(cens_dist_estimator,
                     times = as.matrix(min_time_col),
                     level.chaos = 2,
                     type = "surv")
+                    # type = "risk")
   list(
     # "weights" = (1 - cens_status_col) / ghat_t,
     "weights" = numerator / ghat_t,
@@ -438,8 +439,8 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
     X <- X[!missing_rows, ]
     y <- y[!missing_rows, ]
     
-    km_est <- prodlim(Hist(eventtime, weight_numerator) ~ 1,
-    # km_est <- prodlim(Hist(eventtime, cens_status) ~ 1, # cens_status = 1 - Delta_i
+    # km_est <- prodlim(Hist(eventtime, weight_numerator) ~ 1,
+    km_est <- prodlim(Hist(eventtime, cens_status) ~ 1, # cens_status = 1 - Delta_i
                       data = as.data.frame(y))
     weight_obj <- calc_ipc_weights(km_est,
                                    # y[, "cens_status"],
