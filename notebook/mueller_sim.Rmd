@@ -37,6 +37,8 @@ library(geepack)
 library(CalibrationCurves)
 library(ggpubr)
 
+library(mets)
+library(riskRegression)
 library(survival)
 ```
 
@@ -1602,7 +1604,7 @@ bias_frame_grid.noweight <- calc_bias_frame(
   data_nointercept.grid
 )
 ```
-
+Compare bias when alternate methods for IPCW calculation are used.
 
 ```{r}
 # bias_frame_grid.1minuscens
@@ -1633,8 +1635,9 @@ bias_allmod |>
 
 ```
 
-Repeat using Breslow estimates for baseline hazard:
-```{r, echo = F}
+
+```{r, echo = F, eval = F}
+# Repeat using Breslow estimates for baseline hazard:
 bias_frame_grid <- data.frame()
 
 for (i in 1:length(grid_est_list.tte.nointercept)) {
@@ -1694,54 +1697,9 @@ bias_frame_grid |>
   )
 ```
 
-Try pseudo-observations
-
-```{r, eval = F, echo = F}
-working_data <- data_nointercept.grid[[4]]$data[[1]]
-working_est <- grid_est_list.tte.nointercept[[4]][[1]]
-
-# working_est$fitdata$X
-# working_data$y
-fit <- survfit(Surv(eventtime, status) ~ 1, 
-               data = working_data$y)
-plot(fit)
-
-pseud <- pseudo(fit, times = c(5, 0.1))
-
-pseud
-
-bind_cols(
-  pseudo = 1 / (1 + exp(-(1 - pseud))),
-  working_data$y
-)
-1 - pseud
-working_data$X
-
-lm(pseud ~ . -1 -pseudo, 
-   data = bind_cols(#pseudo = 1 / (1 + exp(-(1 - pseud))), 
-                    pseudo = pseud,
-                    working_est$fitdata$X)
-)
-
-geeglm(pseud ~ . -1 -pseudo, 
-   data = bind_cols(pseudo = 1 - pseud,
-                    working_est$fitdata$X),
-   family = binomial
-)
-
-bind_cols(pseudo = pseud,
-                    working_est$fitdata$X)
-
-log(cumu_baseline(5, 0.5, 0.005))
-(working_est$coef)
-summary(fit)
-
-```
-
 ### Check IPCW
 
 ```{r}
-library(riskRegression)
 i = 3
 working_data = data_nointercept.grid[[i]]$data[[1]]
 print(c(data_nointercept.grid[[i]]$scale, data_nointercept.grid[[i]]$cens_scale))
@@ -1794,8 +1752,7 @@ breg_fit <- logitIPCW(Event(eventtime, status) ~ 0 + .,
          working_data$y[, c("eventtime", "status")],
          working_est$fitdata$X
        ),
-       time = 5,
-       cens.weights = rep(1, n)
+       time = 5
 )
 
 bind_cols(
@@ -1805,8 +1762,8 @@ bind_cols(
   weight_numerator = weight_obj_weight_numerator$weights,
   breg = breg_fit$weights
 ) #|> 
-  mutate(match = cens_status == status_reverse) |> 
-  summary()
+  # mutate(match = cens_status == status_reverse) |> 
+  # summary()
   
   
     
@@ -1845,7 +1802,7 @@ bind_cols(
 
 ### Check alternate package
 ```{r}
-library(mets)
+
 
 system.time(
   grid_est_list.tte.logitIPCW <- lapply(
