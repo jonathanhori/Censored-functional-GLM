@@ -639,6 +639,172 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
   )
 }
 
+################################################################################
+fit_cens_fglm.with_basis.NR <- function(scalar_design_matrix = NA, 
+                                     functional_design_matrix = NA,
+                                     outcome_matrix,
+                                     max_iter = 10000,
+                                     tol = 1e-8,
+                                     step = 0.1, # todo optimize step
+                                     use_weights = TRUE,
+                                     func_dim = 0,
+                                     dis = "bernoulli",
+                                     basis_type = "sin",
+                                     verbose = FALSE) {
+  #############
+  # PARAMS:
+  # scalar_design_matrix: one column per scalar predictor, with or without intercept
+  # functional_design_matrix: functional data in long format with equally-spaced times
+  #     and cols `time` and `value`
+  # outcome_matrix: needs a `status` column. If using IPCW, also need `eventtime`, 
+  #     `cens_status`, and `min_time` cols
+  #############
+  
+  # Determine whether to simplify expressions, depends on link function
+  if (dis == "bernoulli") {
+    simplify_expression = TRUE
+  } else {
+    simplify_expression = FALSE
+  }
+  
+  # If func_dim >= 1, then functional data needs to be processed
+  if (func_dim < 1) {
+    X <- as.matrix(scalar_design_matrix)
+    f_basis = NA
+    # functional predictors are precomputed or not needed
+  } else {
+    # functional predictors need to be computed given functional basis type and dimension
+    f_times <- unique(functional_design_matrix$time)
+    f_basis <- create_basis(func_dim, 
+                            f_times,
+                            basis_type)
+    f_preds <- process_functional_data(functional_design_matrix$ID,
+                                       functional_design_matrix$time,
+                                       functional_design_matrix$value,
+                                       f_basis)
+    X <- as.matrix(
+      cbind(
+        scalar_design_matrix,
+        f_preds |> select(-id)
+      )
+    )
+  }
+  
+  # y needs "status", "eventtime", "cens_status", "min_time" cols
+  y <- as.matrix(outcome_matrix) 
+  
+  if (use_weights) {
+    # Estimate KM 
+    missing_rows <- is.na(y[, "eventtime"])
+    X <- X[!missing_rows, ]
+    y <- y[!missing_rows, ]
+    
+    # km_est <- prodlim(Hist(eventtime, weight_numerator) ~ 1,
+    km_est <- prodlim(Hist(eventtime, cens_status) ~ 1, # cens_status = 1 - Delta_i
+                      data = as.data.frame(y))
+    weight_obj <- calc_ipc_weights(km_est,
+                                   # y[, "cens_status"],
+                                   y[, "weight_numerator"],
+                                   y[, "min_time"])
+    weights <- weight_obj$weights #[, 1]
+    ghat_t <- weight_obj$ghat_t
+  } else {
+    weights <- rep(1, nrow(y))
+    ghat_t <- weights
+  }
+  
+  if (verbose) {
+    print("weights")
+    print(summary(weights))
+  }
+  
+  n <- nrow(X)
+  npred <- ncol(X)
+  
+  ###########
+  # gee_data <- bind_cols(
+  #   id = 1:n,
+  #   status = y[, "status"],
+  #   X
+  # ) |> 
+  #   as.data.frame()
+  
+  beta_0 <- chol2inv(chol((t(X) %*% X))) %*% t(X) %*% y[, "status"]
+  
+  # Use external package
+  obj <- function(beta) {
+    eta <- calc_eta(beta, X)
+    mu <- calc_mu(eta)
+    loglik <- sum(w * ( y[, "status"] * log(mu) + (1 -  y[, "status"]) * log(1 - mu)))
+    Dloglik <- t(X) %*% (( y[, "status"] - mu) * weights)
+    D2loglik <- t(X) %*% Diagonal(x = weights * mu * (1 - mu)) %*% X
+    
+    structure(-loglik, gradient = -Dloglik, hessian = D2loglik)
+  }
+  
+  opt <- NR(beta_0, obj)
+  
+  beta_curr <- as.matrix(opt$par)
+  rownames(beta_curr) <- colnames(X)
+  
+  eta_curr <- calc_eta(beta_curr, X)
+  mu_curr <- calc_mu(eta_curr) 
+  sigma_sq_curr <- mu_curr * (1 - mu_curr)
+  Theta <- solve(-opt$iH) #fit$geese$vbeta
+  Var_est <- chol2inv(chol(t(X) %*% Diagonal(x = weights * mu_curr * (mu_curr)) %*% X))
+  it <- opt$iterations
+  
+  # #############
+  # # If Theta is not used in updates of beta, calculate only once
+  # # Calculate covariance matrix Theta
+  # I_beta <- calc_I_beta(X, gprime_curr, sigma_sq_curr, weights)
+  # I_beta_inv <- chol2inv(chol(I_beta))
+  # Gamma_beta <- calc_Gamma_beta(X, gprime_curr, sigma_sq_curr, weights)
+  # Gamma_beta_inv <- chol2inv(chol(Gamma_beta))
+  # 
+  # Theta <- I_beta %*% Gamma_beta_inv %*% I_beta
+  # Theta_inv <- chol2inv(chol(Theta))
+  
+  ############
+  # Beta+t
+  if (func_dim > 0) {
+    beta_t <- bind_cols(
+      times = f_times,
+      beta = f_basis %*% beta_curr[(npred - func_dim + 1):npred]
+    )
+  } else {
+    beta_t = NA
+  }
+  
+  ############
+  # AIC
+  aic <- n * log(sum(((y[, "status"] - mu_curr) / 
+                        sqrt(sigma_sq_curr)) ^ 2 * weights)) + 
+    2 * npred
+  
+  ############
+  results <- list(
+    "coef" = as.matrix(beta_curr),
+    "beta_t" = beta_t,
+    "mu" = as.matrix(mu_curr),
+    "sigma_sq" = as.matrix(sigma_sq_curr),
+    "Theta" = as.matrix(Theta),
+    "Var_est" = as.matrix(Var_est),
+    "weights" = weights,
+    "ghat_t" = ghat_t,
+    "f_basis" = f_basis,
+    # "Var_inv" = Var_inv,
+    # "I_beta" = I_beta,
+    # "I_beta_inv" = I_beta_inv,
+    "n_iter" = it,
+    "aic" = aic,
+    "fitdata" = list(
+      "X" = X,
+      "y" = y
+    )
+  )
+}
+
 
 ################################################################################
 # Updated implementation where creation of functional basis given dimension is 

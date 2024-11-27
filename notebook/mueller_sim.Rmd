@@ -1910,6 +1910,120 @@ lapply(
 ```
 
 
+### Check using lava::NR
+
+Objective function
+$$
+\mathcal{L} = \log\prod_{i = 1}^nf(y_i|X_i, \beta) \\
+\propto \sum
+$$
+
+```{r}
+library(lava)
+X <- working_est$fitdata$X
+y <- working_data$y[, "status"]
+w <- working_est$weights
+
+beta_init <- solve(t(X) %*% X) %*% t(X) %*% y
+obj <- function(beta) {
+  eta <- calc_eta(beta, X)
+  mu <- calc_mu(eta)
+  loglik <- sum(w * (y * log(mu) + (1 - y) * log(1 - mu)))
+  Dloglik <- t(X) %*% ((y - mu) * w)
+  D2loglik <- t(X) %*% Diagonal(x = w * mu * (1 - mu)) %*% X
+  
+  structure(-loglik, gradient = -Dloglik, hessian = D2loglik)
+}
+
+obj(beta_init)
+nr_coef
+
+nr_coef <- NR(beta_init, obj)
+# no hessian or gradient:
+# -0.85618958  0.07883349  0.14027488  0.06409408  0.02274546 -0.04964914  0.02255869
+
+solve(-nr_coef$iH)
+
+working_est$Var_est
+
+```
+
+Fit models
+
+```{r, eval = F}
+# data_nointercept.grid[[1]]$data[[1]]$y
+system.time(
+  grid_est_list.tte.nointercept.NR <- lapply(data_nointercept.grid,
+         function(x) {
+           print(paste0("scale ", x$scale))
+           print(paste0("cens_scale ", x$cens_scale))
+           
+           est_list.tte <- lapply(
+             1:k,
+             function(i) {
+               data_for_params <- x$data[[i]]
+               
+               scalar_data <- cbind(
+                 intercept = rep(1, nrow(data_for_params$Z)),
+                 data_for_params$Z |> select(-ID)
+               )
+              
+               tryCatch(
+                 mod_results <- fit_cens_fglm.with_basis.NR(
+                   scalar_design_matrix = scalar_data,
+                   functional_design_matrix = data_for_params$X,
+                   outcome_matrix = data_for_params$y,
+                   use_weights = TRUE,
+                   func_dim = p0,
+                   verbose = FALSE
+                 ),
+                 error = function(e) {
+                   print(e)
+                   mod_results <- NA
+                 }
+               )
+
+               return(mod_results)
+             }
+           )
+           # saveRDS(est_list.tte,
+           #         paste0("mod_fits/",                # using Delta_i in Ghat
+           #                "grid_mueller_ests_scale_nointercept_", x$scale,
+           #                "_censscale", x$cens_scale,
+           #                ".rds"))
+           return(est_list.tte)
+         }
+  )
+)
+
+# grid_est_list.tte.nointercept <- grid_est_list.tte.nointercept[1:5]
+
+# saveRDS(grid_est_list.tte.nointercept, "grid_mueller_ests_func_nointercept.rds")
+```
+
+Calculate bias
+```{r}
+
+bias_frame_grid.NR <- calc_bias_frame(
+  grid_est_list.tte.nointercept.NR,
+  data_nointercept.grid
+)
+
+
+bias_frame_grid.NR |> 
+  ggplot() +
+  geom_boxplot(aes(x = predictor, y = bias)) +
+  geom_boxplot(aes(x = predictor, y = bias_adjusted),
+               # data = bias_frame_grid.adjusted,
+               color = "blue") +
+  facet_grid(cols = vars(scale), rows = vars(cens_scale),
+             labeller = label_both) +
+  # ylim(-5, 5) +
+  labs(
+    title = "Bias in individual parameters beta_j estimated by NR optimizer",
+    subtitle = "Adjusted by Weibull cumulative baseline"
+  )
+```
 
 ## No censoring, Time to event outcomes
 
