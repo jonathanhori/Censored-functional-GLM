@@ -1969,7 +1969,7 @@ system.time(
                )
               
                tryCatch(
-                 mod_results <- fit_cens_fglm.with_basis.NR(
+                 mod_results <- fit_cens_fglm.with_basis(
                    scalar_design_matrix = scalar_data,
                    functional_design_matrix = data_for_params$X,
                    outcome_matrix = data_for_params$y,

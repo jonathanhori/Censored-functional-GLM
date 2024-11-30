@@ -380,7 +380,7 @@ fit_cens_fglm <- function(design_matrix,
 ################################################################################
 # Updated implementation where creation of functional basis given dimension is 
 # done within the function
-fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA, 
+fit_cens_fglm.with_basis.orig <- function(scalar_design_matrix = NA, 
                                      functional_design_matrix = NA,
                                      outcome_matrix,
                                      max_iter = 10000,
@@ -640,7 +640,7 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
 }
 
 ################################################################################
-fit_cens_fglm.with_basis.NR <- function(scalar_design_matrix = NA, 
+fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA, 
                                      functional_design_matrix = NA,
                                      outcome_matrix,
                                      max_iter = 10000,
@@ -749,21 +749,30 @@ fit_cens_fglm.with_basis.NR <- function(scalar_design_matrix = NA,
   
   eta_curr <- calc_eta(beta_curr, X)
   mu_curr <- calc_mu(eta_curr) 
-  sigma_sq_curr <- mu_curr * (1 - mu_curr)
-  Theta <- solve(-opt$iH) #fit$geese$vbeta
-  Var_est <- chol2inv(chol(t(X) %*% Diagonal(x = weights * mu_curr * (mu_curr)) %*% X))
+  gprime_curr <- calc_gprime(mu_curr)
+  sigma_sq_curr <- estimate_sigma_sq(mu_curr,
+                                     y,
+                                     "bernoulli") 
+  # sigma_sq_curr <- mu_curr * (1 - mu_curr)
+  InvHessian <- -opt$iH
+  # Theta <- solve(-opt$iH) #fit$geese$vbeta
+  Var_est <- chol2inv(chol(
+      t(X) %*% 
+        Diagonal(x = weights * gprime_curr ^ 2 / sigma_sq_curr) %*% 
+        X
+      ))
   it <- opt$iterations
   
-  # #############
-  # # If Theta is not used in updates of beta, calculate only once
-  # # Calculate covariance matrix Theta
-  # I_beta <- calc_I_beta(X, gprime_curr, sigma_sq_curr, weights)
-  # I_beta_inv <- chol2inv(chol(I_beta))
-  # Gamma_beta <- calc_Gamma_beta(X, gprime_curr, sigma_sq_curr, weights)
-  # Gamma_beta_inv <- chol2inv(chol(Gamma_beta))
-  # 
-  # Theta <- I_beta %*% Gamma_beta_inv %*% I_beta
-  # Theta_inv <- chol2inv(chol(Theta))
+  #############
+  # If Theta is not used in updates of beta, calculate only once
+  # Calculate covariance matrix Theta
+  I_beta <- calc_I_beta(X, gprime_curr, sigma_sq_curr, weights)
+  I_beta_inv <- chol2inv(chol(I_beta))
+  Gamma_beta <- calc_Gamma_beta(X, gprime_curr, sigma_sq_curr, weights)
+  Gamma_beta_inv <- chol2inv(chol(Gamma_beta))
+
+  Theta <- I_beta %*% Gamma_beta_inv %*% I_beta
+  Theta_inv <- chol2inv(chol(Theta))
   
   ############
   # Beta+t
@@ -790,6 +799,7 @@ fit_cens_fglm.with_basis.NR <- function(scalar_design_matrix = NA,
     "sigma_sq" = as.matrix(sigma_sq_curr),
     "Theta" = as.matrix(Theta),
     "Var_est" = as.matrix(Var_est),
+    "InvHessian" = as.matrix(InvHessian),
     "weights" = weights,
     "ghat_t" = ghat_t,
     "f_basis" = f_basis,
