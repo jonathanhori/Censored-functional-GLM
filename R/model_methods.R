@@ -1,7 +1,6 @@
 
 
 calc_ipc_weights <- function(cens_dist_estimator,
-                             # cens_status_col, 
                              numerator,
                              min_time_col) {
   ghat_t <- predict(cens_dist_estimator, 
@@ -10,11 +9,13 @@ calc_ipc_weights <- function(cens_dist_estimator,
                     type = "surv")
                     # type = "risk")
   list(
-    # "weights" = (1 - cens_status_col) / ghat_t,
     "weights" = numerator / ghat_t,
-    # "weights" = cens_status_col / ghat_t,
     "ghat_t" = ghat_t
   )
+}
+
+cumu_baseline <- function(t, scale, shape) {
+  scale * t ^ shape
 }
 
 
@@ -735,14 +736,15 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
   obj <- function(beta) {
     eta <- calc_eta(beta, X)
     mu <- calc_mu(eta)
-    loglik <- sum(w * ( y[, "status"] * log(mu) + (1 -  y[, "status"]) * log(1 - mu)))
+    loglik <- sum(weights * ( y[, "status"] * log(mu) + 
+                                (1 -  y[, "status"]) * log(1 - mu)))
     Dloglik <- t(X) %*% (( y[, "status"] - mu) * weights)
     D2loglik <- t(X) %*% Diagonal(x = weights * mu * (1 - mu)) %*% X
     
     structure(-loglik, gradient = -Dloglik, hessian = D2loglik)
   }
   
-  opt <- NR(beta_0, obj)
+  opt <- lava::NR(beta_0, obj)
   
   beta_curr <- as.matrix(opt$par)
   rownames(beta_curr) <- colnames(X)
