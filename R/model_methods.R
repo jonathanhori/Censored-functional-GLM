@@ -806,7 +806,8 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
     "ghat_t" = ghat_t,
     "f_basis" = f_basis,
     # "Var_inv" = Var_inv,
-    # "I_beta" = I_beta,
+    "Gamma_beta" = Gamma_beta,
+    "I_beta" = I_beta,
     # "I_beta_inv" = I_beta_inv,
     "n_iter" = it,
     "aic" = aic,
@@ -978,8 +979,8 @@ confint_fglm <- function(object,
                          parm = "beta",
                          func_basis = NA,
                          level = 0.95) {
-  Theta <- object$Var_est
-  # Theta <- object$Theta
+  # Theta <- object$Var_est
+  Theta <- object$Theta
   X <- object$fitdata$X
   betahat <- object$coef
   if (all(is.na(func_basis)) & parm == "beta") {
