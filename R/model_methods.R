@@ -420,7 +420,8 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
     f_basis <- create_basis(func_dim, 
                             f_times,
                             basis_type)
-    f_preds <- process_functional_data(nrow(scalar_design_matrix), #functional_design_matrix$ID,
+    # ids <- functional_design_matrix$ID
+    f_preds <- process_functional_data(nrow(scalar_design_matrix), #functional_design_matrix$ID, #ids[seq.int(1L, length(ids), by = nrow(basis))], # friendly for bootstrapping ids
                                        functional_design_matrix$time,
                                        functional_design_matrix$value,
                                        f_basis)
@@ -504,22 +505,35 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
   
   #############
   if (calc_covar) {
-    # Calc inv(X'WX)
-    Var_est <- chol2inv(chol(
-      t(X) %*% 
-        Diagonal(x = weights * gprime_curr ^ 2 / sigma_sq_curr) %*% 
-        X
-    ))
-    
-    # Calculate covariance matrix Theta
-    I_beta <- calc_I_beta(X, gprime_curr, sigma_sq_curr, weights)
-    I_beta_inv <- chol2inv(chol(I_beta))
-    Gamma_beta <- calc_Gamma_beta(X, gprime_curr, sigma_sq_curr, weights)
-    Gamma_beta_inv <- chol2inv(chol(Gamma_beta))
-    
-    Theta <- I_beta %*% Gamma_beta_inv %*% I_beta
-    Theta_inv <- chol2inv(chol(Theta))
-    
+    tryCatch({
+      # Calc inv(X'WX)
+      Var_est <- chol2inv(chol(
+        t(X) %*% 
+          Diagonal(x = weights * gprime_curr ^ 2 / sigma_sq_curr) %*% 
+          X
+      ))
+      
+      # Calculate covariance matrix Theta
+      I_beta <- calc_I_beta(X, gprime_curr, sigma_sq_curr, weights)
+      I_beta_inv <- chol2inv(chol(I_beta))
+      Gamma_beta <- calc_Gamma_beta(X, gprime_curr, sigma_sq_curr, weights)
+      Gamma_beta_inv <- chol2inv(chol(Gamma_beta))
+      
+      Theta <- I_beta %*% Gamma_beta_inv %*% I_beta
+      Theta_inv <- chol2inv(chol(Theta))
+    },
+      error = function(e) {
+        print(e)
+        print("Returning NA covariance")
+        Var_est <<- I_beta <<- Gamma_beta <<- Theta <<- NA
+        # return(list(Var_est = Var_est, 
+        #             I_beta = I_beta,
+        #             Gamma_beta = Gamma_beta,
+        #             Theta = Theta
+        #        )
+        # )
+      }
+    )
   } else {
     Var_est <- I_beta <- Gamma_beta <- Theta <- NA
   }
@@ -726,9 +740,15 @@ predict_fglm <- function(object,
 confint_fglm <- function(object, 
                          parm = "beta",
                          func_basis = NA,
-                         level = 0.95) {
+                         level = 0.95,
+                         covar = "Theta") {
   # Theta <- object$Var_est
-  Theta <- object$Theta
+  if (covar == "Theta") {
+    Theta <- object$Theta
+  } else if (covar == "invHessian") {
+    Theta <- object$Var_est
+  }
+  
   X <- object$fitdata$X
   betahat <- object$coef
   if (all(is.na(func_basis)) & parm == "beta") {

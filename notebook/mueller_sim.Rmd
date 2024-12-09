@@ -62,6 +62,18 @@ set.seed(123)
 
 **Best simulation setting: "No intercept, With censoring, Time to event outcomes"**
 
+**12/9/24**
+
+- Bootstrapped confidence intervals for one replicate + one set of simulation params. Used B = 1000 bootstrap datasets. Boostrap CIs much less conservative than intervals obtained using eigendecomposition of $\hat\Theta$. 
+- Model with 100,000 subjects takes 50 seconds
+- CGM data: waiting for data access
+- Evaluate MSE in individual parameters across replicates varying (sample size, censoring scale). Fixed event time scale parameter.
+- Evaluate prediction metrics: Brier score
+- Recheck order selection by AIC after updating estimation code.
+- Finding result that low $n$ or high $p$ causes noninvertible covariance
+
+
+
 **12/2/24**
 
 - Fixed problems in intercept bias by switching to `lava::NR` optimizer.
@@ -370,7 +382,7 @@ data <- fdata$X
 func_basis <- create_basis(p, 
                            unique(data$time),
                            "sin") 
-fpreds <- process_functional_data(data$ID,
+fpreds <- process_functional_data(n, #data$ID,
                                   data$time,
                                   data$value,
                                   func_basis)
@@ -455,6 +467,113 @@ data.frame(
 
 ```
 
+## Example with large data
+
+```{r}
+set.seed(123)
+# k <- 50
+n = 100000
+p_sim = 20
+p0 = 3
+times <- seq(0, 1, by = 0.05)
+t0 = 5
+
+# Beta
+func_beta_real <- 1 / 1:p_sim
+func_beta_real[4: p_sim] <- 0
+scalar_beta_real <- c(0.5, -0.2, 0.2)
+
+# Basis elements for creation of real data
+func_basis_sim <- create_basis(p_sim, 
+                             times,
+                             "sin") 
+
+# Basis elements for true dimension = 3 (number of nonzero functional coefficients)
+func_basis_0 <- create_basis(p0, 
+                             times,
+                             "sin")
+
+# True beta(t) - from 20 basis elements, final 17 are given no weight
+beta_t <- func_basis_sim %*% func_beta_real
+
+# no intercept
+beta_sim <- c(scalar_beta_real, func_beta_real)
+beta_sim
+
+scale <- 0.005
+cens_scale <- 0.005
+sim_shape <- 1.0
+```
+
+```{r}
+# Generate X(t)
+func_data <- simulate_functional_dataset(n,
+                                         p_sim,
+                                         times,
+                                         func_basis_sim
+)
+
+# Generate Z
+scalar_data <- simulate_binomial_dataset(n)
+
+dat <- cbind(
+  scalar_data,
+  func_data$epsilon
+) |> 
+  select(-any_of(c("id", "ID")))
+
+# Generate T, y
+outcomes <- sim_surv_outcomes(
+  beta_sim, 
+  dat, 
+  shape = sim_shape, 
+  scale = scale,
+  cens_exp_rate = cens_scale,
+  time_cutoff = t0
+) |> 
+  process_surv_outcomes(time_cutoff = t0)
+
+outcomes |> select(eventtime, status, cens_status) |> summary()
+
+sim_data <- list(
+  X = func_data$X,
+  epsilon = func_data$epsilon,
+  Z = scalar_data,
+  y = outcomes
+)
+```
+
+### Time model fitting
+```{r}
+scalar_data <- cbind(
+    intercept = rep(1, nrow(sim_data$Z)),
+    sim_data$Z |> select(-ID)
+  )
+
+system.time(
+  mod_results <- fit_cens_fglm.with_basis(
+    scalar_design_matrix = scalar_data,
+    functional_design_matrix = sim_data$X,
+    outcome_matrix = sim_data$y,
+    use_weights = TRUE,
+    func_dim = p0,
+    verbose = FALSE
+  )
+)
+
+ #   user  system elapsed 
+ # 49.738   1.538  52.163 
+
+# coef
+# intercept -3.5866917
+# x1         0.4051900
+# x2        -0.2107452
+# x3         0.2119257
+# sin1       0.9954294
+# sin2       0.4627386
+# sin3       0.3007355
+
+```
 
 
 ## Simulation results
@@ -1008,30 +1127,7 @@ saveRDS(grid_est_list.tte.nointercept, "fit_models/sim_ests_grid.rds")
 
 
 ```{r, echo = F}
-# grid_est_list.tte.nointercept.weightnumerator <- lapply(
-#   list.files(
-#     # path = "./mod_fits_weightnumerator", 
-#     path = "./mod_fits_1minuscens", 
-#     pattern = "grid_mueller_ests_scale_nointercept_", 
-#     full.names = TRUE),
-#   function(x) readRDS(x)
-# )
-# 
-# grid_est_list.tte.nointercept.1minuscens <- lapply(
-#   list.files(
-#     path = "./mod_fits_1minuscens", 
-#     pattern = "grid_mueller_ests_scale_nointercept_", 
-#     full.names = TRUE),
-#   function(x) readRDS(x)
-# )
-# 
-# grid_est_list.tte.nointercept.noweight <- lapply(
-#   list.files(
-#     path = "./mod_fits_noweight", 
-#     pattern = "grid_mueller_ests_scale_nointercept_", 
-#     full.names = TRUE),
-#   function(x) readRDS(x)
-# )
+
 grid_est_list.tte.nointercept <- readRDS("fit_models/sim_ests_grid.rds")
 
 ```
@@ -1372,16 +1468,84 @@ mu_frame |>
 ```
 
 
+
+
 ### Brier score in-sample at baseline
 
 Brier score at baseline, $t_0$ the same as prediction horizon.
 
 Todo: implement Brier for alternate horizons
+
 ```{r}
+brier <- function(fit) {
+  sum((fit$fitdata$y[, "status"] - 
+       fit$mu) ^ 2 * 
+      fit$weight) / nrow(fit$fitdata$y)
+}
+```
+
+
+```{r}
+brier_frame_grid <- data.frame()
+
+for (i in 1:length(grid_est_list.tte.nointercept)) { # i indexes simulation setting (scale, cens_scale)
+  est_list.tte <- grid_est_list.tte.nointercept[[i]]
+  data.tte <- data_nointercept.grid[[i]]
+  brier_frame <- lapply(1:length(data.tte$data),
+                     function(j) {                  # j indexes replicate
+                       replicate_est = est_list.tte[[j]]
+                       sim_data = data.tte$data[[j]]
+                       
+                       brier_score = brier(replicate_est)
+                       
+                       bind_cols(
+                         mod_num = as.character(j),
+                         brier = brier_score
+                       ) 
+                     }
+  ) |> 
+    bind_rows() |> 
+    mutate(
+      scale = data.tte$scale,
+      cens_scale = data.tte$cens_scale
+    )
+  
+  brier_frame_grid <- rbind(brier_frame_grid, brier_frame)
+}
+```
+
+
+```{r}
+brier_frame_grid |> 
+  ggplot() +
+  # geom_boxplot(aes(x = ))
+  geom_boxplot(aes(y = brier)) +
+  # scale_x_discrete(breaks = function(x) {x[c(TRUE, FALSE, FALSE, FALSE, FALSE)]}) +
+  labs(
+    title = "In-sample Brier score",
+    subtitle = "50 replciates"
+  ) + 
+  theme(axis.title.x=element_blank(),
+    axis.text.x=element_blank(),
+    axis.ticks.x=element_blank()) +
+  facet_grid(cols = vars(scale), rows = vars(cens_scale),
+             labeller = label_both)
+```
+
+
+```{r}
+mu_frame_grid
 i = 2
+
+
+
+
+brier(grid_est_list.bysize[[i]][[3]])
 sum((est_list[[i]]$fitdata$y[, "status"] - 
        est_list[[i]]$mu) ^ 2 / 
-      est_list[[i]]$ghat_t) / nrow(est_list[[i]]$fitdata$y)
+      est_list[[i]]$weight) / nrow(est_list[[i]]$fitdata$y)
+
+grid_est_list.bysize[[i]][[i]]$weights
 
 ```
 
@@ -1391,9 +1555,555 @@ sum((est_list[[i]]$fitdata$y[, "status"] -
 ```{r}
 working_est <- grid_est_list.tte.nointercept[[1]][[1]]
 working_est$Theta
+working_est$Var_est
 solve(working_est$Var_est * n)
 working_est$InvHessian
 
+```
+
+### Bootstrap confidence intervals for $\hat{\beta}(t)$
+
+For one replicate just for comparison
+
+```{r}
+working_data <- data_nointercept.grid[[3]]$data[[1]]
+working_est <- grid_est_list.tte.nointercept[[3]][[1]]
+
+B = 1000
+
+```
+
+
+```{r, eval = F, echo = F}
+# working_est$beta_t
+# # data_nointbeta_t# data_nointercept.grid
+# # 
+# # working_outcome <- data_nointercept.grid[[1]]$data[[1]]$y
+# functional_data <- data_nointercept.grid[[1]]$data[[1]]$X |>
+#   pivot_wider(id_cols = ID, names_from = time, values_from = value) |>
+#   slice(bootstrap_ids) |>
+#   pivot_longer(-ID, names_to = "time", values_to = "value",
+#                names_transform = list(time = as.numeric))
+# # # 
+# # bootstrap_ids <- sample(unique(working_outcome$id), size = n, replace = TRUE)
+# # # 
+# # working_outcome[bootstrap_ids, ]
+# # 
+# functional_data
+# ids = functional_data$ID
+# # 
+# fdata = data_nointercept.grid[[1]]$data[[1]]$X
+# fdata
+# unique(bootstrap_ids)
+# bootstrap_ids == 580
+# bootstrap_ids[bootstrap_ids==lag(bootstrap_ids, default=1)]
+# ids[seq.int(1L, length(ids), by = nrow(basis))]
+# process_functional_data <- function(ids,
+#                                     fdata_time, 
+#                                     fdata_vals, 
+#                                     basis) {
+  ids <- functional_data$ID
+ids <- rep(1:n, each = nrow(basis))
+  fdata_time = functional_data$time
+  fdata_vals = functional_data$value
+  basis = f_basis
+  basis
+  
+  data_wide <- bind_cols(id = ids,
+                         time_scaled = fdata_time,
+                         values = fdata_vals) %>% 
+    pivot_wider(names_from = time_scaled,
+                values_from = values) 
+  suppressMessages(
+    functional_preds <- map(colnames(basis),
+                            function(x) {
+                              working_data <- data_wide[, 2:ncol(data_wide)] * 
+                                # basis[, x]
+                                rep(basis[, x], each = nrow(data_wide))
+                              bind_cols("id" = unique(ids), working_data) %>% 
+                                pivot_longer(cols = -id,
+                                             names_to = "time_scaled",
+                                             values_to = x) %>% 
+                                mutate(time_scaled = as.numeric(time_scaled)) %>% 
+                                group_by(id) %>% 
+                                # print() %>% 
+                                group_map(., 
+                                          ~ trapz(.x$time_scaled, pull(.x, x))) %>% 
+                                unlist()
+                            }
+    ) %>% 
+      bind_cols(unique(ids), .)
+  )
+  
+  
+  names(functional_preds) <- c("id", colnames(basis))
+  
+#   return(functional_preds)
+#   
+# }
+  
+  functional_preds
+```
+
+
+
+Evaluate bootstrap confidence intervals for scenarios with scale parameter 0.05.
+```{r, eval = F}
+set.seed(123)
+system.time(
+bootstrap_reps <- lapply(
+  1:B,
+  function(b) {
+    bootstrap_ids <- sample(unique(working_data$y$id), 
+                            size = n, replace = TRUE)
+    scalar_data <- cbind(
+      intercept = rep(1, n),
+      working_data$Z[bootstrap_ids, ] |> select(-ID)
+    )
+    functional_data <- working_data$X |> 
+      pivot_wider(id_cols = ID, names_from = time, values_from = value) |> 
+      slice(bootstrap_ids) |> 
+      pivot_longer(-ID, names_to = "time", values_to = "value", 
+                   names_transform = list(time = as.numeric))
+    outcome_data <- working_data$y[bootstrap_ids, ]
+    
+    mod_results <- fit_cens_fglm.with_basis(
+      scalar_design_matrix = scalar_data,
+      functional_design_matrix = functional_data,
+      outcome_matrix = outcome_data,
+      use_weights = TRUE,
+      func_dim = p0,
+      calc_covar = FALSE,
+      verbose = FALSE
+    )
+  }
+)
+)
+
+saveRDS(bootstrap_reps, "fit_models/bootstrap_ests.rds")
+```
+
+
+```{r}
+bootstrap_reps <- readRDS("fit_models/bootstrap_ests.rds")
+```
+
+
+```{r}
+# bootstrap_reps[[1]]$
+bootstrap_summary <- lapply(1:length(bootstrap_reps),
+       function(b) {
+         est <- bootstrap_reps[[b]]
+         est$beta_t |> 
+           mutate(rep_num = b)
+       }
+) |> bind_rows() |> 
+  group_by(times) |> 
+  summarise(
+    beta_mean = mean(beta),
+    ci_lower_boot = quantile(beta, 0.025),
+    ci_upper_boot = quantile(beta, 0.975)
+  ) |> 
+  ungroup() |> 
+  mutate(beta_real = beta_t,
+         beta_est = working_est$beta_t$beta,
+         ci_lower_est.theta = confint_fglm(working_est)$lower,
+         ci_upper_est.theta = confint_fglm(working_est)$upper,
+         ci_lower_est.iH = confint_fglm(working_est, covar = "invHessian")$lower,
+         ci_upper_est.iH = confint_fglm(working_est, covar = "invHessian")$upper) |> 
+  print()
+
+
+bootstrap_summary |> 
+  pivot_longer(-times) |> 
+  ggplot() + 
+  geom_line(aes(x = times, y = value, color = name, linetype = name %in% c("ci_lower_boot", "ci_upper_boot"))) +
+  guides(linetype = F) +
+  labs(
+    title = "Beta(t) with confidence intervals obtained from Theta or bootstrapping"
+  )
+  
+```
+
+
+```{r, eval = F}
+# return list of lists of lists. 
+# Outer list = simulation parameters. Middle list: sim replicates. Inner list: bootstrap reps
+set.seed(123)
+system.time(
+  boot.grid_est_list.tte.nointercept <- lapply(
+    data_nointercept.grid,
+    function(x) {
+      if (x$scale != 0.05) return(NA)
+      
+      print(paste0("scale ", x$scale))
+      print(paste0("cens_scale ", x$cens_scale))
+      
+      
+      est_list.tte <- lapply(
+        1:k,
+        function(i) {
+          data_for_params <- x$data[[i]]
+          
+          bootstrap_reps <- lapply(
+            1:B,
+            function(b) {
+              ############
+              # bootstrap ids from outcome data `id` column
+              bootstrap_ids <- sample(unique(data_for_params$y$id), 
+                                      size = n, replace = TRUE)
+              scalar_data <- cbind(
+                intercept = rep(1, n),
+                data_for_params$Z[bootstrap_ids, ] |> select(-ID)
+              )
+              functional_data <- data_for_params$X |> 
+                pivot_wider(id_cols = ID, names_from = time, values_from = value) |> 
+                slice(bootstrap_ids) |> 
+                pivot_longer(-ID, names_to = "time", values_to = "value", 
+                             names_transform = list(time = as.numeric))
+              outcome_data <- data_for_params$y[bootstrap_ids, ]
+            
+              ############
+              tryCatch(
+                mod_results <- fit_cens_fglm.with_basis(
+                  scalar_design_matrix = scalar_data,
+                  functional_design_matrix = functional_data,
+                  outcome_matrix = outcome_data,
+                  use_weights = TRUE,
+                  func_dim = p0,
+                  calc_covar = FALSE,
+                  verbose = FALSE
+                ),
+                error = function(e) {
+                  print(e)
+                  mod_results <- NA
+                }
+              )
+              return(mod_results)
+              }
+          )
+          return(bootstrap_reps)
+        }
+      )
+      return(est_list.tte)
+    }
+  )
+)
+
+saveRDS(boot.grid_est_list.tte.nointercept, "fit_models/sim_ests_grid_bootstrap.rds")
+```
+
+
+## Evaluate error as sample size varies
+
+```{r}
+set.seed(123)
+k <- 50
+# n = 1000
+p_sim = 20
+p0 = 3
+times <- seq(0, 1, by = 0.05)
+t0 = 5
+
+# Beta
+func_beta_real <- 1 / 1:p_sim
+func_beta_real[4: p_sim] <- 0
+scalar_beta_real <- c(0.5, -0.2, 0.2)
+
+# Basis elements for creation of real data
+func_basis_sim <- create_basis(p_sim, 
+                             times,
+                             "sin") 
+
+# Basis elements for true dimension = 3 (number of nonzero functional coefficients)
+func_basis_0 <- create_basis(p0, 
+                             times,
+                             "sin")
+
+# True beta(t) - from 20 basis elements, final 17 are given no weight
+beta_t <- func_basis_sim %*% func_beta_real
+
+# no intercept
+beta_sim <- c(scalar_beta_real, func_beta_real)
+beta_sim
+```
+
+
+```{r}
+###########################
+# Simulate true X(t), Z, status given real betas and true basis dimension
+scale <- 0.05
+cens_scale <- c(0.005, 0.05, 0.1, 0.5)
+sizes <- c(100, 500, 1000, 5000)
+sim_shape <- 1.0
+
+combs <- expand.grid(
+            cens_scale = cens_scale,
+            sizes = sizes
+            )
+```
+
+Simulate data
+```{r, eval = F}
+set.seed(123)
+# map over scales for Weibull baseline hazard, and exponentital scale param for censoring
+grid_data_bysize <- map2(
+  combs$sizes,
+  combs$cens_scale,
+  function(size,
+           cens_scale) {
+    # Simulate k-many datasets
+    data <- lapply(
+      1:k,
+      function(x) {
+        # Generate X(t)
+        func_data <- simulate_functional_dataset(size,
+                                                 p_sim,
+                                                 times,
+                                                 func_basis_sim
+        )
+        
+        # Generate Z
+        scalar_data <- simulate_binomial_dataset(size)
+        
+        dat <- cbind(
+          scalar_data,
+          func_data$epsilon
+        ) |> 
+          select(-any_of(c("id", "ID")))
+        
+        # Generate T, y
+        outcomes <- sim_surv_outcomes(
+          beta_sim, 
+          dat, 
+          shape = sim_shape, 
+          scale = scale,
+          cens_exp_rate = cens_scale,
+          time_cutoff = t0
+        ) |> 
+          process_surv_outcomes(time_cutoff = t0)
+        
+        return(
+          list(
+            X = func_data$X,
+            epsilon = func_data$epsilon,
+            Z = scalar_data,
+            y = outcomes
+          )
+        )
+      }
+    )
+    
+    list(
+      size = size,
+      cens_scale = cens_scale,
+      data = data
+    )
+  }
+)
+
+saveRDS(grid_data_bysize, "data/grid_data_bysize.rds")
+```
+
+```{r, echo = F}
+grid_data_bysize <- readRDS("data/grid_data_bysize.rds")
+```
+
+```{r}
+summary_list <- lapply(grid_data_bysize,
+       function(x) {
+         print(paste0("Sample size: ", x$size))
+         print(paste0("Cens_scale: ", x$cens_scale))
+         
+         rbind(
+           status = 
+             lapply(x$data,
+                    function(dat) dat$y$status |> mean()) |> 
+             unlist() |> 
+             summary(),
+           eventtime = 
+             lapply(x$data,
+                    function(dat) dat$y$eventtime |> summary()) |> 
+             bind_rows() |> 
+             colMeans(),
+           cens_rate = 
+             lapply(x$data,
+                    function(dat) dat$y$cens_status |> mean()) |> 
+             unlist() |> 
+             summary()
+         ) |> 
+           cbind(scale = x$scale,
+           cens_scale = x$cens_scale) |> print()
+       })
+```
+
+### Fit models
+
+```{r, eval = F}
+system.time(
+  grid_est_list.bysize <- lapply(grid_data_bysize,
+         function(x) {
+           print(paste0("sample size ", x$size))
+           print(paste0("cens_scale ", x$cens_scale))
+           
+           est_list.tte <- lapply(
+             1:k,
+             function(i) {
+               data_for_params <- x$data[[i]]
+               
+               scalar_data <- cbind(
+                 intercept = rep(1, nrow(data_for_params$Z)),
+                 data_for_params$Z |> select(-ID)
+               )
+              
+               tryCatch(
+                 mod_results <- fit_cens_fglm.with_basis(
+                   scalar_design_matrix = scalar_data,
+                   functional_design_matrix = data_for_params$X,
+                   outcome_matrix = data_for_params$y,
+                   use_weights = TRUE,
+                   func_dim = p0,
+                   verbose = FALSE
+                 ),
+                 error = function(e) {
+                   print(e)
+                   mod_results <- NA
+                 }
+               )
+
+               return(mod_results)
+             }
+           )
+           return(est_list.tte)
+         }
+  )
+)
+
+saveRDS(grid_est_list.bysize, "fit_models/sim_ests_grid_bysize.rds")
+```
+
+```{r}
+grid_est_list.bysize <- readRDS("fit_models/sim_ests_grid_bysize.rds")
+```
+
+
+### Error in parameters
+
+```{r}
+calc_bias_frame_withsize <- function(est_list_grid,
+                            data_list_grid) {
+  bias_frame_grid <- data.frame()
+  
+  for (i in 1:length(est_list_grid)) {
+    print(i)
+    est_list.tte <- est_list_grid[[i]]
+    data_list <- data_list_grid[[i]]
+    
+    betas <- lapply(est_list.tte, function(x) x$coef)
+    beta_frame <- as.data.frame(do.call(cbind, betas)) |> t()
+    colnames(beta_frame) <- names(beta_sim)
+    
+    # log_lambdas = lapply(1:length(data_list$data),
+    #                      function(rep) {
+    #                        log(breslow(est_list.tte[[rep]]$fitdata$X,
+    #                                    est_list.tte[[rep]]$coef,
+    #                                    data_list$data[[rep]]$y)$at_eval)
+    #                      }) |> unlist()
+    
+    subtract_frame <- rep(c(0, beta_sim[1:ncol(beta_frame)-1]), 
+                          each = nrow(beta_frame)) |> 
+      matrix(ncol = ncol(beta_frame))
+    subtract_frame[, 1] <- subtract_frame[, 1] #+ log_lambdas
+    
+    bias_frame <- beta_frame - subtract_frame
+    bias_frame <- bias_frame |> 
+      as_tibble() |> 
+      pivot_longer(everything(),
+                   names_to = "predictor",
+                   values_to = "bias") |> 
+      mutate(
+        scale = scale, #data_list$scale,
+        size = data_list$size,
+        cens_scale = data_list$cens_scale,
+        predictor = factor(predictor, levels = unique(predictor))
+        ,
+        log_lambda = log(cumu_baseline(t0, scale, sim_shape)),
+        bias_adjusted = ifelse(predictor == "V1", bias - log_lambda, bias)
+      )
+    
+    bias_frame_grid <- rbind(bias_frame_grid, bias_frame)
+  }
+  bias_frame_grid
+}
+```
+
+
+```{r}
+bias_frame_grid <- calc_bias_frame_withsize(
+  grid_est_list.bysize,
+  grid_data_bysize
+)
+```
+
+```{r}
+bias_frame_grid |> 
+  group_by(predictor, size, cens_scale) |> 
+  summarise(
+    mse = sum(bias_adjusted^2) / k
+  ) |> 
+  ungroup() |> 
+  mutate(size = factor(size),
+         cens_scale = factor(cens_scale)) |> 
+  ggplot() +
+  geom_line(aes(x = size, y = mse, color = predictor, group = predictor)) +
+  facet_grid(rows = vars(cens_scale),
+             labeller = label_both,
+             scales = "free_y") +
+  labs(title = "Mean squared error in beta_j",
+       subtitle = "By sample size and censoring scale paramter \n50 replicates")
+```
+```{r}
+bias_frame_grid |> 
+  group_by(predictor, size, cens_scale) |> 
+  summarise(
+    mse = sum(bias_adjusted^2) / k
+  ) |> 
+  ungroup() |> 
+  mutate(size = factor(size),
+         cens_scale = factor(cens_scale)) |> 
+  filter(size != "100") |> 
+  ggplot() +
+  geom_line(aes(x = size, y = mse, color = predictor, group = predictor)) +
+  facet_grid(rows = vars(cens_scale),
+             labeller = label_both,
+             scales = "free_y") +
+  labs(title = "Mean squared error in beta_j",
+       subtitle = "By sample size and censoring scale paramter \n50 replicates")
+```
+
+```{r}
+bias_frame_grid |> 
+  # mutate(
+  #   baseline_scale = factor(baseline_scale, levels = unique(baseline_scale)),
+  #   cens_scale = factor(cens_scale, levels = unique(cens_scale)),
+  # ) #|> 
+  ggplot() +
+  geom_boxplot(aes(x = predictor, y = bias)) +
+  geom_boxplot(aes(x = predictor, y = bias_adjusted), color = "blue") +
+               # data = bias_allmod |> filter(method == "no weight"),
+               # color = "black") +
+  # geom_text(data = summary_labels |> filter(rowname == "status"),
+  #           mapping = aes(x = Inf, y = -Inf, label = label),
+  #           hjust   = 1.2,
+  #           vjust   = -0.5) +
+  facet_grid(cols = vars(size), rows = vars(cens_scale),
+             labeller = label_both,
+             scales = "free_y") +
+  # ylim(-5, 5) +
+  labs(
+    title = "Bias in individual parameters beta_j",
+    subtitle = "Intercept adjusted by Weibull cumulative baseline \nShape = 1.0"
+  )
 ```
 
 

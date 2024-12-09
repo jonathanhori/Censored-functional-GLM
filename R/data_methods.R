@@ -21,11 +21,13 @@ create_basis <- function(dim, times, type) {
 # across the entire dataset in fdata_vals. 
 # Calculate and output the varepsilon values per subject per functional dimension given 
 # an orthonormal basis.
-process_functional_data <- function(n,
+process_functional_data <- function(nsubj, #ids,
                                     fdata_time, 
                                     fdata_vals, 
                                     basis) {
-  data_wide <- bind_cols(id = rep(1:n, each = nrow(basis)),
+  # nsubj = 
+  ids = rep(1:nsubj, each = nrow(basis))
+  data_wide <- bind_cols(id = ids,
                          time_scaled = fdata_time,
                          values = fdata_vals) %>% 
     pivot_wider(names_from = time_scaled,
@@ -36,7 +38,8 @@ process_functional_data <- function(n,
                               working_data <- data_wide[, 2:ncol(data_wide)] * 
                                 # basis[, x]
                                 rep(basis[, x], each = nrow(data_wide))
-                              bind_cols("id" = unique(ids), working_data) %>% 
+                              bind_cols("id" = data_wide$id, 
+                                        working_data) %>% 
                                 pivot_longer(cols = -id,
                                              names_to = "time_scaled",
                                              values_to = x) %>% 
