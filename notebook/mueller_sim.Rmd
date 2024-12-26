@@ -64,9 +64,9 @@ set.seed(123)
 
 **12/9/24**
 
-- Bootstrapped confidence intervals for one replicate + one set of simulation params. Used B = 1000 bootstrap datasets. Boostrap CIs much less conservative than intervals obtained using eigendecomposition of $\hat\Theta$. 
+- Bootstrapped confidence intervals for one replicate + one set of simulation params. Used B = 1000 bootstrap datasets. Boostrap CIs much less conservative than intervals obtained using eigendecomposition of $\hat\Theta$. Less conservative under certain conditions.
 - Model with 100,000 subjects takes 50 seconds
-- CGM data: waiting for data access
+- CGM data: waiting for data access. Should have access to Vinci now. Check with Tomoki for workflow and data processing, markdown file for mortality analysis (currently using sumamry statistics of functional data). 
 - Evaluate MSE in individual parameters across replicates varying (sample size, censoring scale). Fixed event time scale parameter.
 - Evaluate prediction metrics: Brier score
 - Recheck order selection by AIC after updating estimation code.
@@ -1530,23 +1530,6 @@ brier_frame_grid |>
     axis.ticks.x=element_blank()) +
   facet_grid(cols = vars(scale), rows = vars(cens_scale),
              labeller = label_both)
-```
-
-
-```{r}
-mu_frame_grid
-i = 2
-
-
-
-
-brier(grid_est_list.bysize[[i]][[3]])
-sum((est_list[[i]]$fitdata$y[, "status"] - 
-       est_list[[i]]$mu) ^ 2 / 
-      est_list[[i]]$weight) / nrow(est_list[[i]]$fitdata$y)
-
-grid_est_list.bysize[[i]][[i]]$weights
-
 ```
 
 

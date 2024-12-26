@@ -62,6 +62,12 @@ set.seed(123)
 
 **Best simulation setting: "No intercept, With censoring, Time to event outcomes"**
 
+**12/30/24**
+
+- Confidence intervals
+
+    - Updated calculation of $c(\alpha)$ to significantly shrink length of CI. But simultaneous CI coverage probability for $\hat\beta(t)$ is now too low. 
+
 **12/9/24**
 
 - Bootstrapped confidence intervals for one replicate + one set of simulation params. Used B = 1000 bootstrap datasets. Boostrap CIs much less conservative than intervals obtained using eigendecomposition of $\hat\Theta$. Less conservative under certain conditions.
@@ -964,6 +970,17 @@ beta_ci_frame_grid |> head()
 
 ```
 
+Calculate quantiles of estimated beta(t)
+```{r}
+beta_ci_frame_grid <- beta_ci_frame_grid |> 
+  group_by(time, scale, cens_scale) |> 
+  mutate(
+    beta_lower_quantile = quantile(beta_t_est, 0.025),
+    beta_upper_quantile = quantile(beta_t_est, 0.975),
+  )
+```
+
+
 ```{r}
 beta_ci_frame_grid |> 
   mutate(bias = beta_t_real - beta_t_est) |> 
@@ -974,6 +991,8 @@ beta_ci_frame_grid |>
   geom_smooth(aes(x = time, y = bias, color = "Bias(t)")) +
   geom_smooth(aes(x = time, y = ci_beta_l), linetype = 2, color = "black") +
   geom_smooth(aes(x = time, y = ci_beta_u), linetype = 2, color = "black") + 
+    geom_smooth(aes(x = time, y = beta_lower_quantile), linetype = 2, color = "red") +
+  geom_smooth(aes(x = time, y = beta_upper_quantile), linetype = 2, color = "red") + 
   labs(
     title = "Beta(t)"
   ) +
@@ -981,6 +1000,57 @@ beta_ci_frame_grid |>
              labeller = label_both, scale = "free_y")
 
 ```
+
+```{r}
+
+coverage_frame <- beta_ci_frame_grid |> 
+  mutate(coverage = as.numeric(beta_t_real >= ci_beta_l & 
+                   beta_t_real <= ci_beta_u),
+         ci_length = ci_beta_u - ci_beta_l) |> 
+  group_by(index, scale, cens_scale) |> 
+  mutate(coverage_within_index = sum(coverage) / length(coverage)) |>
+  ungroup() |> 
+  group_by(scale, cens_scale) |> 
+  mutate(mean_coverage_within_index = round(mean(coverage_within_index), 2)) |> 
+  group_by(time, scale, cens_scale) |> 
+  mutate(coverage_within_time = sum(coverage) / length(coverage)) |>
+  ungroup() |> 
+  group_by(scale, cens_scale) |> 
+  mutate(mean_coverage_within_time = round(mean(coverage_within_time), 2))
+
+coverage_frame |> 
+  ggplot() +
+  geom_smooth(aes(x = time, y = coverage_within_time)) +
+  labs(title = "Coverage of beta CI at time t") + 
+  facet_grid(cols = vars(scale), rows = vars(cens_scale),
+             labeller = label_both) + 
+  geom_text(#data = summary_labels |> filter(rowname == "status"),
+            mapping = aes(x = Inf, y = -Inf, label = mean_coverage_within_index),
+            hjust   = 1.2,
+            vjust   = -0.5)
+
+coverage_frame |> 
+  ggplot() +
+  geom_boxplot(aes(y = coverage_within_index)) +
+  labs(title = "Coverage of beta CI for all times") +
+  theme(axis.title.x=element_blank(),
+    axis.text.x=element_blank(),
+    axis.ticks.x=element_blank()) + 
+  facet_grid(cols = vars(scale), rows = vars(cens_scale),
+             labeller = label_both) + 
+  geom_text(#data = summary_labels |> filter(rowname == "status"),
+            mapping = aes(x = Inf, y = -Inf, label = mean_coverage_within_index),
+            hjust   = 1.2,
+            vjust   = -0.5)
+
+coverage_frame |> 
+  ggplot() +
+  geom_smooth(aes(x = time, y = ci_length)) +
+  labs(title = "Width of beta CI at time t") + 
+  facet_grid(cols = vars(scale), rows = vars(cens_scale),
+             labeller = label_both)
+```
+
 
 ### Bias in predictions of $\hat\mu$
 
@@ -1224,6 +1294,58 @@ working_est$InvHessian
 
 ```
 
+
+```{r}
+ci <- confint_fglm(working_est)
+ci_new <- confint_fglm(working_est)
+
+bind_cols(
+  # times = seq(0, 1, by = 0.05),
+  beta = working_est$beta_t,
+  l = ci_new$lower,
+  u = ci_new$upper,
+  l_oldalpha = ci$lower,
+  u_oldalpha = ci$upper,
+) |> 
+  pivot_longer(-times) |> 
+  ggplot() +
+  geom_line(aes(x = times, y = value, color = name))
+ci_new$lower
+
+ci$lower
+Theta <- working_est$Theta
+
+X <- working_est$fitdata$X
+betahat <- working_est$coef
+func_basis <- working_est$f_basis
+
+
+nfunc <- ncol(func_basis)
+npred <- ncol(X)
+n <- nrow(X)
+level = 0.95
+c_alpha <- (npred + sqrt(2 * npred) * qnorm((1 - level))) / n
+decomp <- eigen(Theta, symmetric = TRUE)
+
+basis_mat <- cbind(
+  matrix(0, nrow = nrow(func_basis), ncol = npred - ncol(func_basis)),
+  func_basis
+)
+
+# beta_t_hat <- object$beta_t
+beta_t_hat <- func_basis %*% betahat[(npred - nfunc + 1):npred]
+
+
+omega_star_squared <- (basis_mat %*% decomp$vectors) ^ 2
+summand <- omega_star_squared %*% diag(1 /decomp$values)
+
+interval <- list(
+  "lower" = beta_t_hat - sqrt(c_alpha * rowSums(summand)),
+  "upper" =  beta_t_hat + sqrt(c_alpha * rowSums(summand))
+)
+```
+
+
 ### Bootstrap confidence intervals for $\hat{\beta}(t)$
 
 For one replicate just for comparison
@@ -1231,52 +1353,11 @@ For one replicate just for comparison
 ```{r}
 # working_data <- data_nointercept.grid[[3]]$data[[1]]
 # working_est <- grid_est_list.tte.nointercept[[3]][[1]]
-
+# bootstrap_resample(working_data)
 B = 1000
 
 ```
 
-
-```{r, eval = F, echo = F}
-ids <- functional_data$ID
-ids <- rep(1:n, each = nrow(basis))
-fdata_time = functional_data$time
-fdata_vals = functional_data$value
-basis = f_basis
-basis
-
-data_wide <- bind_cols(id = ids,
-                       time_scaled = fdata_time,
-                       values = fdata_vals) %>% 
-  pivot_wider(names_from = time_scaled,
-              values_from = values) 
-suppressMessages(
-  functional_preds <- map(colnames(basis),
-                          function(x) {
-                            working_data <- data_wide[, 2:ncol(data_wide)] * 
-                              # basis[, x]
-                              rep(basis[, x], each = nrow(data_wide))
-                            bind_cols("id" = unique(ids), working_data) %>% 
-                              pivot_longer(cols = -id,
-                                           names_to = "time_scaled",
-                                           values_to = x) %>% 
-                              mutate(time_scaled = as.numeric(time_scaled)) %>% 
-                              group_by(id) %>% 
-                              # print() %>% 
-                              group_map(., 
-                                        ~ trapz(.x$time_scaled, pull(.x, x))) %>% 
-                              unlist()
-                          }
-  ) %>% 
-    bind_cols(unique(ids), .)
-)
-
-
-names(functional_preds) <- c("id", colnames(basis))
-
-
-functional_preds
-```
 
 
 
@@ -1349,7 +1430,9 @@ bootstrap_summary |>
   
 ```
 
-Compare for mutliple simulation parameters
+Compare for mutliple simulation parameters. 
+
+Use the first data replicate for each parameter set. 
 ```{r, eval = F}
 # return list of lists of lists. 
 # Outer list = simulation parameters. Middle list: sim replicates. Inner list: bootstrap reps
@@ -1373,18 +1456,17 @@ system.time(
             1:B,
             function(b) {
               ############
-              # bootstrap ids from outcome data `id` column
               resampled <- bootstrap_resample(data_for_params)
             
               ############
               tryCatch(
                 mod_results <- fit_cens_fglm.with_basis(
-                  scalar_design_matrix = scalar_data,
-                  functional_design_matrix = functional_data,
-                  outcome_matrix = outcome_data,
+                  scalar_design_matrix = resampled$scalar_data,
+                  functional_design_matrix = resampled$functional_data,
+                  outcome_matrix = resampled$outcome_data,
                   use_weights = TRUE,
                   func_dim = p0,
-                  calc_covar = FALSE,
+                  calc_covar = TRUE,
                   verbose = FALSE
                 ),
                 error = function(e) {
@@ -1398,12 +1480,124 @@ system.time(
           return(bootstrap_reps)
         }
       )
+      saveRDS(est_list.tte,
+              paste0("fit_models/",                # using 1 - Delta_i in Ghat
+                     "sim_ests_grid_bootstrap_scale_", x$scale,
+                     "_censscale_", x$cens_scale,
+                     ".rds"))
+      
       return(est_list.tte)
     }
   )
 )
 
 saveRDS(boot.grid_est_list.tte.nointercept, "fit_models/sim_ests_grid_bootstrap.rds")
+
+#      user    system   elapsed 
+# 13087.880   954.344 49734.154 
+```
+
+```{r}
+boot.grid_est_list.tte.nointercept <- readRDS("fit_models/sim_ests_grid_bootstrap.rds")
+```
+
+
+Plot grid. 
+
+The bootstrap CIs are calculated from B = 1000 bootstrap samples from the first (of the 50) generated dataset for a given cell in the parameter grid. 
+
+The standard CIs are averaged over the CI's obtained for each of the 50 generated datasets.
+
+The CI quantiles are the quantiles of the standard CIs over the 50 generated datasets. 
+
+```{r}
+boot.beta_ci_frame_grid <- data.frame()
+
+for (i in 1:length(boot.grid_est_list.tte.nointercept)) {
+  boot.est_list.tte <- boot.grid_est_list.tte.nointercept[[i]][[1]] # 1000 BS replicates
+  working_est <- grid_est_list.tte.nointercept[[1]]
+  
+  bootstrap_summary <- lapply(1:length(boot.est_list.tte),
+                              function(b) {
+                                est <- boot.est_list.tte[[b]]
+                                est$beta_t |> 
+                                  mutate(rep_num = b)
+                              }
+  ) |> bind_rows() |> 
+    group_by(times) |> 
+    summarise(
+      beta_mean = mean(beta),
+      ci_lower_boot = quantile(beta, 0.025),
+      ci_upper_boot = quantile(beta, 0.975)
+    ) |> 
+    ungroup() |> 
+    mutate(beta_real = beta_t,
+           beta_est = working_est$beta_t$beta,
+           # ci_lower_est.theta = confint_fglm(working_est)$lower,
+           # ci_upper_est.theta = confint_fglm(working_est)$upper,
+           # ci_lower_est.iH = confint_fglm(working_est, covar = "invHessian")$lower,
+           # ci_upper_est.iH = confint_fglm(working_est, covar = "invHessian")$upper,
+           scale = combs$scales[i],
+           cens_scale = combs$cens_scale[i]
+           )
+  
+  boot.beta_ci_frame_grid <- rbind(boot.beta_ci_frame_grid, bootstrap_summary)
+}
+
+boot.beta_ci_frame_grid |> head()
+```
+
+
+```{r}
+# beta_ci_frame_grid
+# boot.beta_ci_frame_grid 
+# 
+# # |> 
+#   left_join(
+#     boot.beta_ci_frame_grid,
+#     by = join_by(time == times)
+#   ) #|>
+# beta_ci_frame_grid #|> 
+#   select(time, scale, cens_scale, beta_lower_quantile, beta_upper_quantile) |> 
+#   distinct() 
+boot.beta_ci_frame_grid|>  
+  ggplot() +
+  geom_line(aes(x = times, y = beta_real, color = "Beta(t)")) +
+  # geom_smooth(aes(x = times, y = beta_mean, color = "Beta(t) hat")) +
+  # geom_smooth(aes(x = time, y = bias, color = "Bias(t)")) +
+  geom_smooth(aes(x = times, y = ci_lower_boot), linetype = 2, color = "black") +
+  geom_smooth(aes(x = times, y = ci_upper_boot), linetype = 2, color = "black") + 
+  geom_smooth(aes(x = time, y = beta_lower_quantile), color = "green", data = beta_ci_frame_grid) +
+  geom_smooth(aes(x = time, y = beta_upper_quantile), color = "green", data = beta_ci_frame_grid) +
+  geom_smooth(aes(x = time, y = ci_beta_l), color = "blue", data = beta_ci_frame_grid) +
+  geom_smooth(aes(x = time, y = ci_beta_u), color = "blue", data = beta_ci_frame_grid) +
+  #   geom_smooth(aes(x = time, y = beta_lower_quantile), linetype = 2, color = "red") +
+  # geom_smooth(aes(x = time, y = beta_upper_quantile), linetype = 2, color = "red") + 
+  labs(
+    title = "Beta(t) with alternative confidence interval calculations",
+    subtitle = "Dashed = Quantiles across bootstrap replicates \nBlue = Derived from Theta \nGreen = Quantiles across dataset replicates"
+  ) +
+  facet_grid(cols = vars(scale), rows = vars(cens_scale),
+             labeller = label_both, scale = "free_y")
+```
+
+```{r}
+boot.beta_ci_frame_grid |> 
+  # mutate(bias = beta_t_real - beta_t_est) |> 
+  # group_by(index) |>
+  ggplot() +
+  geom_line(aes(x = times, y = beta_real, color = "Beta(t)")) +
+  geom_smooth(aes(x = times, y = beta_mean, color = "Beta(t) hat")) +
+  # geom_smooth(aes(x = time, y = bias, color = "Bias(t)")) +
+  geom_smooth(aes(x = times, y = ci_lower_boot), linetype = 2, color = "black") +
+  geom_smooth(aes(x = times, y = ci_upper_boot), linetype = 2, color = "black") + 
+  #   geom_smooth(aes(x = time, y = beta_lower_quantile), linetype = 2, color = "red") +
+  # geom_smooth(aes(x = time, y = beta_upper_quantile), linetype = 2, color = "red") + 
+  labs(
+    title = "Beta(t)"
+  ) +
+  facet_grid(cols = vars(scale), rows = vars(cens_scale),
+             labeller = label_both, scale = "free_y")
 ```
 
 

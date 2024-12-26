@@ -74,3 +74,23 @@ process_surv_outcomes <- function(surv_data,
         min_time = observed_time_by_t0,
         weight_numerator = weight_numerator)
 }
+
+
+bootstrap_resample <- function(working_data) {
+  bootstrap_ids <- sample(unique(working_data$y$id), 
+                          size = n, replace = TRUE)
+  scalar_data <- cbind(
+    intercept = rep(1, n),
+    working_data$Z[bootstrap_ids, ] |> select(-ID)
+  )
+  functional_data <- working_data$X |> 
+    pivot_wider(id_cols = ID, names_from = time, values_from = value) |> 
+    slice(bootstrap_ids) |> 
+    pivot_longer(-ID, names_to = "time", values_to = "value", 
+                 names_transform = list(time = as.numeric))
+  outcome_data <- working_data$y[bootstrap_ids, ]
+  
+  list(scalar_data = scalar_data,
+       functional_data = functional_data,
+       outcome_data = outcome_data)
+}

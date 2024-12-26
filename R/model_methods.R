@@ -760,7 +760,9 @@ confint_fglm <- function(object,
   npred <- ncol(X)
   n <- nrow(X)
   
-  c_alpha <- (npred + sqrt(2 * npred) * -qnorm((1 - level) / 2)) / n
+  # c_alpha <- (npred + sqrt(2 * npred) * -qnorm((1 - level) / 2)) / n
+  c_alpha <- (npred + sqrt(2 * npred) * qnorm((1 - level))) / n
+  
   decomp <- eigen(Theta, symmetric = TRUE)
   
   if (parm == "mu") {
@@ -800,6 +802,27 @@ confint_fglm <- function(object,
     
     
     omega_star_squared <- (basis_mat %*% decomp$vectors) ^ 2
+    summand <- omega_star_squared %*% diag(1 /decomp$values)
+    
+    interval <- list(
+      "lower" = beta_t_hat - sqrt(c_alpha * rowSums(summand)),
+      "upper" =  beta_t_hat + sqrt(c_alpha * rowSums(summand))
+    )
+  } else if (parm == "scalar") {
+    # betahat <- object$beta
+    
+    # nparm <- length(object$beta)
+    
+    # basis_mat <- cbind(
+    #   matrix(0, nrow = nrow(func_basis), ncol = npred - ncol(func_basis)),
+    #   func_basis
+    # )
+    
+    # beta_t_hat <- object$beta_t
+    # beta_t_hat <- func_basis %*% betahat[(npred - nfunc + 1):npred]
+    
+    
+    i_star_squared <- (basis_mat %*% decomp$vectors) ^ 2
     summand <- omega_star_squared %*% diag(1 /decomp$values)
     
     interval <- list(
