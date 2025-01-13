@@ -44,6 +44,8 @@ estimate_sigma_sq <- function(mu,
   if (dis == "bernoulli") {
     sigma_sq <- mu * (1 - mu)
   }
+  
+  sigma_sq <- ifelse(sigma_sq == 0, sigma_sq + 0.0001, sigma_sq)
   return(sigma_sq)
   
   # Todo: Determine proper method. Estimate weights and manually compute linear   
@@ -425,12 +427,15 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
                                        functional_design_matrix$time,
                                        functional_design_matrix$value,
                                        f_basis)
+    # print(f_preds)
+    # print(scalar_design_matrix)
     X <- as.matrix(
       cbind(
         scalar_design_matrix,
         f_preds |> select(-id)
       )
     )
+    # print(X)
   }
   
   # y needs "status", "eventtime", "cens_status", "min_time" cols
@@ -441,6 +446,7 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
     missing_rows <- is.na(y[, "eventtime"])
     X <- X[!missing_rows, ]
     y <- y[!missing_rows, ]
+    # print(y)
     
     # km_est <- prodlim(Hist(eventtime, weight_numerator) ~ 1,
     km_est <- prodlim(Hist(eventtime, cens_status) ~ 1, # cens_status = 1 - Delta_i
@@ -505,6 +511,10 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
   
   #############
   if (calc_covar) {
+    # Calc Var_est
+    # Calc I_beta
+    # Calc Gamma_beta
+    # Calc Theta
     tryCatch({
       # Calc inv(X'WX)
       Var_est <- chol2inv(chol(
@@ -512,27 +522,44 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
           Diagonal(x = weights * gprime_curr ^ 2 / sigma_sq_curr) %*% 
           X
       ))
-      
-      # Calculate covariance matrix Theta
-      I_beta <- calc_I_beta(X, gprime_curr, sigma_sq_curr, weights)
-      I_beta_inv <- chol2inv(chol(I_beta))
-      Gamma_beta <- calc_Gamma_beta(X, gprime_curr, sigma_sq_curr, weights)
-      Gamma_beta_inv <- chol2inv(chol(Gamma_beta))
-      
-      Theta <- I_beta %*% Gamma_beta_inv %*% I_beta
-      Theta_inv <- chol2inv(chol(Theta))
     },
       error = function(e) {
         print(e)
-        print("Returning NA covariance")
-        Var_est <<- I_beta <<- Gamma_beta <<- Theta <<- NA
-        # return(list(Var_est = Var_est, 
-        #             I_beta = I_beta,
-        #             Gamma_beta = Gamma_beta,
-        #             Theta = Theta
-        #        )
-        # )
+        print("Returning NA Var_est")
+        Var_est <<- NA
       }
+    )
+    tryCatch({
+      # Calculate covariance matrix Theta
+      I_beta <- calc_I_beta(X, gprime_curr, sigma_sq_curr, weights)
+      # I_beta_inv <- chol2inv(chol(I_beta))
+    },
+    error = function(e) {
+      print(e)
+      print("Returning NA I_beta")
+      I_beta <<- NA
+    }
+    )
+    tryCatch({
+      Gamma_beta <- calc_Gamma_beta(X, gprime_curr, sigma_sq_curr, weights)
+      Gamma_beta_inv <- chol2inv(chol(Gamma_beta))
+    },
+    error = function(e) {
+      print(e)
+      print("Returning NA Gamma_beta")
+      Gamma_beta <<- Gamma_beta_inv <<- NA
+    }
+    )
+    tryCatch({
+      Theta <- I_beta %*% Gamma_beta_inv %*% I_beta
+      # print(Theta)
+      # Theta_inv <- chol2inv(chol(Theta))
+    },
+    error = function(e) {
+      print(e)
+      print("Returning NA Theta")
+      Theta <<- NA
+    }
     )
   } else {
     Var_est <- I_beta <- Gamma_beta <- Theta <- NA
@@ -540,6 +567,11 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
   
   ############
   # Beta+t
+  # print(npred)
+  # print(func_dim)
+  # print((npred - func_dim + 1))
+  # print(length(beta_curr))
+  # print(ncol(f_basis))
   if (func_dim > 0) {
     beta_t <- bind_cols(
       times = f_times,
@@ -552,7 +584,7 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
   ############
   # AIC
   aic <- n * log(sum(((y[, "status"] - mu_curr) / 
-                        sqrt(sigma_sq_curr)) ^ 2 * weights)) + 
+                        sqrt(sigma_sq_curr)) ^ 2 * weights) / n) + 
     2 * npred
   
   ############
@@ -622,7 +654,7 @@ fit_cens_fglm.with_basis.geeglm <- function(scalar_design_matrix = NA,
     f_basis <- create_basis(func_dim, 
                             f_times,
                             basis_type)
-    f_preds <- process_functional_data(functional_design_matrix$ID,
+    f_preds <- process_functional_data(nrow(scalar_design_matrix), #functional_design_matrix$ID,
                                        functional_design_matrix$time,
                                        functional_design_matrix$value,
                                        f_basis)
@@ -678,6 +710,7 @@ fit_cens_fglm.with_basis.geeglm <- function(scalar_design_matrix = NA,
   fit <- geeglm(status ~ 0 + . - id, 
          family = binomial, 
          data = gee_data, 
+         weights = weights,
          id = id,
          )
   beta_curr <- as.matrix(fit$coefficients)
@@ -732,7 +765,21 @@ fit_cens_fglm.with_basis.geeglm <- function(scalar_design_matrix = NA,
 
 ################################################################################
 predict_fglm <- function(object,
-                         newdata) {
+                         newdata_scalar,
+                         newdata_functional) {
+  func_basis <- object$f_basis
+  
+  f_preds <- process_functional_data(nrow(newdata_scalar),
+                                     newdata_functional$time,
+                                     newdata_functional$value,
+                                     func_basis)
+  newdata <- as.matrix(
+    cbind(
+      newdata_scalar,
+      f_preds |> select(-id)
+    )
+  )
+  
   calc_mu(as.matrix(newdata) %*% as.vector(object$coef))
 }
 
@@ -746,8 +793,11 @@ confint_fglm <- function(object,
   if (covar == "Theta") {
     Theta <- object$Theta
   } else if (covar == "invHessian") {
-    Theta <- object$Var_est
+    Theta <- solve(object$Var_est)
   }
+  
+  
+  
   
   X <- object$fitdata$X
   betahat <- object$coef
@@ -762,7 +812,6 @@ confint_fglm <- function(object,
   
   # c_alpha <- (npred + sqrt(2 * npred) * -qnorm((1 - level) / 2)) / n
   c_alpha <- (npred + sqrt(2 * npred) * qnorm(level)) / n
-  
   decomp <- eigen(Theta, symmetric = TRUE)
   
   if (parm == "mu") {
@@ -788,30 +837,11 @@ confint_fglm <- function(object,
       "upper" =  etahat + sqrt(c_alpha * rowSums(summand))
     )
   } else if (parm == "beta") {
-    # betahat <- object$beta
-    
-    # nparm <- length(object$beta)
-    
-    basis_mat <- cbind(
-      matrix(0, nrow = nrow(func_basis), ncol = npred - ncol(func_basis)),
-      func_basis
-    )
-    
-    # beta_t_hat <- object$beta_t
-    beta_t_hat <- func_basis %*% betahat[(npred - nfunc + 1):npred]
-    
-    
-    omega_star_squared <- (basis_mat %*% decomp$vectors) ^ 2
-    summand <- omega_star_squared %*% diag(1 /decomp$values)
-    
-    interval <- list(
-      "lower" = beta_t_hat - sqrt(c_alpha * rowSums(summand)),
-      "upper" =  beta_t_hat + sqrt(c_alpha * rowSums(summand))
-    )
-  } else if (parm == "scalar") {
-    # betahat <- object$beta
-    
-    # nparm <- length(object$beta)
+    Theta_inv <- chol2inv(chol(Theta))
+    Theta_22_inv <- Theta_inv[(npred - nfunc + 1):npred, (npred - nfunc + 1):npred]
+    Theta_22 <- chol2inv(chol(Theta_22_inv))
+    c1_alpha <- (nfunc + sqrt(2 * nfunc) * qnorm(level)) / n
+    decomp_22 <- eigen(Theta_22, symmetric = TRUE)
     
     # basis_mat <- cbind(
     #   matrix(0, nrow = nrow(func_basis), ncol = npred - ncol(func_basis)),
@@ -819,15 +849,15 @@ confint_fglm <- function(object,
     # )
     
     # beta_t_hat <- object$beta_t
-    # beta_t_hat <- func_basis %*% betahat[(npred - nfunc + 1):npred]
+    beta_t_hat <- func_basis %*% betahat[(npred - nfunc + 1):npred]
     
     
-    i_star_squared <- (basis_mat %*% decomp$vectors) ^ 2
-    summand <- omega_star_squared %*% diag(1 /decomp$values)
+    omega_squared <- (func_basis %*% decomp_22$vectors) ^ 2
+    summand <- omega_squared %*% diag(1 /decomp_22$values)
     
     interval <- list(
-      "lower" = beta_t_hat - sqrt(c_alpha * rowSums(summand)),
-      "upper" =  beta_t_hat + sqrt(c_alpha * rowSums(summand))
+      "lower" = beta_t_hat - sqrt(c1_alpha * rowSums(summand)),
+      "upper" =  beta_t_hat + sqrt(c1_alpha * rowSums(summand))
     )
   }
   
