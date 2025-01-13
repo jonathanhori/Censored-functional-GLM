@@ -761,7 +761,7 @@ confint_fglm <- function(object,
   n <- nrow(X)
   
   # c_alpha <- (npred + sqrt(2 * npred) * -qnorm((1 - level) / 2)) / n
-  c_alpha <- (npred + sqrt(2 * npred) * qnorm((1 - level))) / n
+  c_alpha <- (npred + sqrt(2 * npred) * qnorm(level)) / n
   
   decomp <- eigen(Theta, symmetric = TRUE)
   
