@@ -77,6 +77,7 @@ process_surv_outcomes <- function(surv_data,
 
 
 bootstrap_resample <- function(working_data) {
+  n <- length(unique(working_data$y$id))
   bootstrap_ids <- sample(unique(working_data$y$id), 
                           size = n, replace = TRUE)
   scalar_data <- cbind(
