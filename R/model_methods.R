@@ -392,7 +392,7 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
                                      use_weights = TRUE,
                                      func_dim = 0,
                                      dis = "bernoulli",
-                                     basis_type = "sin",
+                                     basis_type = "eigen",
                                      calc_covar = TRUE,
                                      verbose = FALSE) {
   #############
@@ -419,9 +419,23 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
   } else {
     # functional predictors need to be computed given functional basis type and dimension
     f_times <- unique(functional_design_matrix$time)
-    f_basis <- create_basis(func_dim, 
-                            f_times,
-                            basis_type)
+    if (basis_type == "eigen") {
+      fpca_input <- MakeFPCAInputs(functional_design_matrix$ID, 
+                                   functional_design_matrix$time, 
+                                   functional_design_matrix$value)
+      
+      fpca_obj <- FPCA(fpca_input$Ly, fpca_input$Lt)
+      # print(ncol(fpca_obj$phi))
+      f_basis <- fpca_obj$phi[, 1:func_dim]
+      colnames(f_basis) = paste0("rho", 1:func_dim)
+    } else {
+      f_basis <- create_basis(func_dim, 
+                              f_times,
+                              basis_type)
+    }
+    
+    # print(f_basis)
+    
     # ids <- functional_design_matrix$ID
     f_preds <- process_functional_data(nrow(scalar_design_matrix), #functional_design_matrix$ID, #ids[seq.int(1L, length(ids), by = nrow(basis))], # friendly for bootstrapping ids
                                        functional_design_matrix$time,
@@ -795,8 +809,6 @@ confint_fglm <- function(object,
   } else if (covar == "invHessian") {
     Theta <- solve(object$Var_est)
   }
-  
-  
   
   
   X <- object$fitdata$X
