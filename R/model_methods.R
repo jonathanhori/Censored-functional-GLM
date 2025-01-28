@@ -424,9 +424,10 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
                                    functional_design_matrix$time, 
                                    functional_design_matrix$value)
       
-      fpca_obj <- FPCA(fpca_input$Ly, fpca_input$Lt)
+      fpca_obj <- FPCA(fpca_input$Ly, fpca_input$Lt,
+                       list(methodSelectK = func_dim))
       # print(ncol(fpca_obj$phi))
-      f_basis <- fpca_obj$phi[, 1:func_dim]
+      f_basis <- fpca_obj$phi
       colnames(f_basis) = paste0("rho", 1:func_dim)
     } else {
       f_basis <- create_basis(func_dim, 
