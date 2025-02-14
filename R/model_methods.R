@@ -814,7 +814,7 @@ confint_fglm <- function(object,
   
   X <- object$fitdata$X
   betahat <- object$coef
-  if (all(is.na(func_basis)) & parm == "beta") {
+  if (all(is.na(func_basis))) {
     func_basis <- object$f_basis
   }
   
@@ -822,6 +822,8 @@ confint_fglm <- function(object,
   nfunc <- ncol(func_basis)
   npred <- ncol(X)
   n <- nrow(X)
+  # print(npred)
+  # print(nf)
   
   # c_alpha <- (npred + sqrt(2 * npred) * -qnorm((1 - level) / 2)) / n
   c_alpha <- (npred + sqrt(2 * npred) * qnorm(level)) / n
@@ -849,7 +851,7 @@ confint_fglm <- function(object,
       "lower" = etahat - sqrt(c_alpha * rowSums(summand)),
       "upper" =  etahat + sqrt(c_alpha * rowSums(summand))
     )
-  } else if (parm == "beta") {
+  } else if (parm == "beta") { # functional coefficients
     Theta_inv <- chol2inv(chol(Theta))
     Theta_22_inv <- Theta_inv[(npred - nfunc + 1):npred, (npred - nfunc + 1):npred]
     Theta_22 <- chol2inv(chol(Theta_22_inv))
@@ -872,6 +874,18 @@ confint_fglm <- function(object,
       "lower" = beta_t_hat - sqrt(c1_alpha * rowSums(summand)),
       "upper" =  beta_t_hat + sqrt(c1_alpha * rowSums(summand))
     )
+  } else if (parm == "theta") { # scalar predictors
+    theta_hat <- betahat[1:(npred - nfunc)]
+    Theta_inv <- chol2inv(chol(Theta))
+    Theta_11_inv <- Theta_inv[1:(npred - nfunc), 1:(npred - nfunc)]
+    
+    z_alpha <- qnorm(1 - (1 - level) / 2)
+    
+    interval <- list(
+      "lower" = theta_hat - z_alpha * sqrt(diag(Theta_11_inv) / n),
+      "upper" =  theta_hat + z_alpha * sqrt(diag(Theta_11_inv) / n)
+    )
+    
   }
   
 
