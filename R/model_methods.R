@@ -394,6 +394,7 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
                                      dis = "bernoulli",
                                      basis_type = "eigen",
                                      calc_covar = TRUE,
+                                     f_basis = NA,
                                      verbose = FALSE) {
   #############
   # PARAMS:
@@ -417,10 +418,13 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
     f_basis = NA
     # functional predictors are precomputed or not needed
   } else {
-    # functional predictors need to be computed given functional basis type and dimension
     f_times <- unique(functional_design_matrix$time)
+    if (is.null(dim(f_basis))) {
+      # print("creating basis")
+    # functional predictors need to be computed given functional basis type and dimension
     if (basis_type == "eigen") {
-      fpca_input <- MakeFPCAInputs(functional_design_matrix$ID, 
+      
+      fpca_input <- MakeFPCAInputs(functional_design_matrix$id, 
                                    functional_design_matrix$time, 
                                    functional_design_matrix$value)
       
@@ -433,6 +437,7 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
       f_basis <- create_basis(func_dim, 
                               f_times,
                               basis_type)
+    }
     }
     
     # print(f_basis)
@@ -452,6 +457,8 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
     )
     # print(X)
   }
+  
+  if (!exists("fpca_obj")) {fpca_obj <- NA}
   
   # y needs "status", "eventtime", "cens_status", "min_time" cols
   y <- as.matrix(outcome_matrix) 
@@ -623,7 +630,8 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
     "fitdata" = list(
       "X" = X,
       "y" = y
-    )
+    ),
+    "fpca_obj" = fpca_obj
   )
 }
 
@@ -784,16 +792,25 @@ predict_fglm <- function(object,
                          newdata_functional) {
   func_basis <- object$f_basis
   
-  f_preds <- process_functional_data(nrow(newdata_scalar),
-                                     newdata_functional$time,
-                                     newdata_functional$value,
-                                     func_basis)
-  newdata <- as.matrix(
-    cbind(
-      newdata_scalar,
-      f_preds |> select(-id)
+  if (is.null(dim(func_basis))) {
+    newdata <- newdata_scalar
+  } else {
+    f_preds <- process_functional_data(nrow(newdata_scalar),
+                                       newdata_functional$time,
+                                       newdata_functional$value,
+                                       func_basis)
+    newdata <- as.matrix(
+      cbind(
+        newdata_scalar,
+        f_preds |> select(-id)
+      )
     )
-  )
+  }
+  
+  
+  # print(dim(newdata))
+  # print(colnames(newdata))
+  # print(length(object$coef))
   
   calc_mu(as.matrix(newdata) %*% as.vector(object$coef))
 }
@@ -814,7 +831,7 @@ confint_fglm <- function(object,
   
   X <- object$fitdata$X
   betahat <- object$coef
-  if (all(is.na(func_basis))) {
+  if (all(is.na(func_basis)) & parm == "beta") {
     func_basis <- object$f_basis
   }
   
@@ -822,8 +839,6 @@ confint_fglm <- function(object,
   nfunc <- ncol(func_basis)
   npred <- ncol(X)
   n <- nrow(X)
-  # print(npred)
-  # print(nf)
   
   # c_alpha <- (npred + sqrt(2 * npred) * -qnorm((1 - level) / 2)) / n
   c_alpha <- (npred + sqrt(2 * npred) * qnorm(level)) / n
@@ -851,7 +866,7 @@ confint_fglm <- function(object,
       "lower" = etahat - sqrt(c_alpha * rowSums(summand)),
       "upper" =  etahat + sqrt(c_alpha * rowSums(summand))
     )
-  } else if (parm == "beta") { # functional coefficients
+  } else if (parm == "beta") {
     Theta_inv <- chol2inv(chol(Theta))
     Theta_22_inv <- Theta_inv[(npred - nfunc + 1):npred, (npred - nfunc + 1):npred]
     Theta_22 <- chol2inv(chol(Theta_22_inv))
@@ -866,9 +881,13 @@ confint_fglm <- function(object,
     # beta_t_hat <- object$beta_t
     beta_t_hat <- func_basis %*% betahat[(npred - nfunc + 1):npred]
     
-    
+    if (length((npred - nfunc + 1):npred) == 1) {
+      value_inv <- 1 / decomp_22$values
+    } else {
+      value_inv <- diag(1 /decomp_22$values)
+    }
     omega_squared <- (func_basis %*% decomp_22$vectors) ^ 2
-    summand <- omega_squared %*% diag(1 /decomp_22$values)
+    summand <- omega_squared %*% value_inv
     
     interval <- list(
       "lower" = beta_t_hat - sqrt(c1_alpha * rowSums(summand)),
