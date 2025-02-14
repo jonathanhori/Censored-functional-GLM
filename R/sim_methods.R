@@ -52,7 +52,8 @@ sim_surv_outcomes <- function(betas_real, data,
     status <- as.numeric(time_obs <= time_cutoff &
                          outcome_observed == 1)
     
-    cens_status <- 1 - outcome_observed
+    cens_status <-  1 - status
+    # cens_status <- 1 - outcome_observed # 1 - Delta_i
 
   } 
   # else if (cens_method == "fixed") {
