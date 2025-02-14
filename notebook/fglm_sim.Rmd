@@ -41,6 +41,9 @@ library(mets)
 library(riskRegression)
 library(survival)
 
+library(xtable)
+library(tables)
+
 library(kableExtra)
 # library(lava)
 library(tidyverse)
@@ -537,6 +540,9 @@ fdata$X |>
   )
 ```
 
+```{r}
+curve(sqrt(2) * sin(pi*x), from = 0, to = 1)
+```
 
 
 ### Estimate $\beta$ coefficients
@@ -849,7 +855,7 @@ data_nointercept.grid <- map2(
   }
 )
 
-saveRDS(data_nointercept.grid, "data/grid_mueller_data_func_nointercept.rds")
+saveRDS(data_nointercept.grid, "data/grid_mueller_data_func_nointercept_newcens.rds")
 ```
 
 ```{r, echo = F}
@@ -913,7 +919,7 @@ summary_labels |>
 
 
 ```{r} 
-library(xtable)
+
 options(xtable.sanitize.text.function=identity)
 
 summary_labels |> 
@@ -960,7 +966,9 @@ tabular(scale ~ (`cens scale` * (status + `cens rate`)) * mean,
 ```{r} 
 summary_labels |> 
   mutate(Mean = round(Mean, 2)) |> 
-  pivot_wider(names_from = rowname, values_from = Mean) #|> mutate_all(round(digits = 2))
+  pivot_wider(names_from = rowname, values_from = Mean) |> 
+  select(-status, -eventtime, -cens_rate) |> 
+  pivot_wider(names_from = cens_scale, values_from = label)#|> mutate_all(round(digits = 2))
 
 ```
 
@@ -991,6 +999,7 @@ system.time(
                    outcome_matrix = data_for_params$y,
                    use_weights = TRUE,
                    func_dim = p0,
+                   basis_type = "sin",
                    verbose = FALSE
                  ),
                  error = function(e) {
@@ -1012,7 +1021,7 @@ system.time(
   )
 )
 
-saveRDS(grid_est_list.tte.nointercept, "fit_models/sim_ests_grid.rds")
+saveRDS(grid_est_list.tte.nointercept, "fit_models/sim_ests_grid_newcens.rds")
 ```
 
 
@@ -1587,6 +1596,77 @@ coverage_frame |>
 ```
 
 
+### Confidence interval for scalar predictors
+
+```{r}
+nfunc <- ncol(func_basis_0)
+npred <- ncol(func_basis_0) + 3 + 1
+n_theta <- length(scalar_beta_real) + 1
+
+theta_ci_frame_grid <- data.frame()
+
+
+
+for (i in 1:length(grid_est_list.tte.nointercept)) {
+  est_list.tte <- grid_est_list.tte.nointercept[[i]]
+  
+  theta_ci_frame <- lapply(1:length(est_list.tte),
+                          function(i) {
+                            x = est_list.tte[[i]]
+                            ci_theta <- confint_fglm(x, parm = "theta") 
+                            bind_cols(
+                              index = rep(i, times = n_theta),
+                              param_num = 1:n_theta,
+                              theta_real = c(0, scalar_beta_real),
+                              theta_est = x$coef[1:(npred - nfunc)],
+                              ci_theta_l = ci_theta$lower,
+                              ci_theta_u = ci_theta$upper
+                            )
+                            
+                          }
+  ) |> 
+    bind_rows() |> 
+    mutate(
+      scale = combs$scales[i],
+      cens_scale = combs$cens_scale[i]
+    )
+  
+  theta_ci_frame_grid <- rbind(theta_ci_frame_grid, theta_ci_frame)
+}
+
+theta_ci_frame_grid
+```
+
+
+```{r}
+theta_ci_frame_grid |> 
+  ggplot() +
+  geom_boxplot(aes(x = param_num, y = ci_theta_l, group = param_num), color = "blue") +
+  geom_boxplot(aes(x = param_num, y = ci_theta_u, group = param_num), color = "red") +
+  facet_grid(cols = vars(scale), rows = vars(cens_scale),
+             labeller = label_both,
+             scales = "free_y")
+
+
+theta_ci_frame_grid |> 
+  filter(param_num != 1) |> 
+  mutate(covers = as.numeric(theta_real <= ci_theta_u & theta_real >= ci_theta_l)) |> 
+  ggplot() +
+  geom_boxplot(aes(x = param_num, y = covers, group = param_num)) +
+  facet_grid(cols = vars(scale), rows = vars(cens_scale),
+             labeller = label_both,
+             scales = "free_y") + 
+  ylim(-0.5, 0.5)
+
+
+theta_ci_frame_grid |> 
+  filter(param_num != 1) |> 
+  mutate(covers = as.numeric(theta_real <= ci_theta_u & theta_real >= ci_theta_l)) |> 
+  group_by(scale, cens_scale, param_num) |> 
+  summarise(coverage = mean(covers))
+```
+
+
 ### Bias in predictions of $\hat\mu$
 
 ```{r}
@@ -1920,12 +2000,17 @@ beta_sim
 ```{r}
 ###########################
 # Simulate true X(t), Z, status given real betas and true basis dimension
-scale <- 0.05
-cens_scale <- c(0.005, 0.05, 0.1, 0.5)
+# scale <- 0.05
+# cens_scale <- c(0.005, 0.05, 0.1, 0.5)
+
+cens_scale <- 0.05
+scale <- c(0.005, 0.05, 0.1, 0.5)
+
 sizes <- c(100, 500, 1000, 5000)
 sim_shape <- 1.0
 
 combs <- expand.grid(
+            scale = scale,
             cens_scale = cens_scale,
             sizes = sizes
             )
@@ -1937,9 +2022,9 @@ set.seed(123)
 # map over scales for Weibull baseline hazard, and exponentital scale param for censoring
 grid_data_bysize <- map2(
   combs$sizes,
-  combs$cens_scale,
+  combs$scale,
   function(size,
-           cens_scale) {
+           scale) {
     # Simulate k-many datasets
     data <- lapply(
       1:k,
@@ -1984,13 +2069,14 @@ grid_data_bysize <- map2(
     
     list(
       size = size,
+      scale = scale,
       cens_scale = cens_scale,
       data = data
     )
   }
 )
 
-saveRDS(grid_data_bysize, "data/grid_data_bysize.rds")
+saveRDS(grid_data_bysize, "data/grid_data_bysize_newcens.rds")
 ```
 
 ```{r, echo = F}
@@ -2001,6 +2087,7 @@ grid_data_bysize <- readRDS("data/grid_data_bysize.rds")
 summary_list <- lapply(grid_data_bysize,
        function(x) {
          print(paste0("Sample size: ", x$size))
+         print(paste0("Cens_scale: ", x$scale))
          print(paste0("Cens_scale: ", x$cens_scale))
          
          rbind(
@@ -2021,9 +2108,36 @@ summary_list <- lapply(grid_data_bysize,
              summary()
          ) |> 
            cbind(scale = x$scale,
-           cens_scale = x$cens_scale) |> print()
+           cens_scale = x$cens_scale,
+           size = x$size) |> print()
        })
 ```
+
+```{r}
+
+summary_labels <- lapply(summary_list, function(x) as.data.frame(x) |>
+                           rownames_to_column()) |> 
+  bind_rows() |> 
+  select(rowname, size, Mean, scale, cens_scale) |>
+  pivot_wider(id_cols = c(scale, size), names_from = c(rowname), values_from = Mean) |>
+  # print() |> 
+  mutate(scale = as.factor(scale),
+         cens_scale = as.factor(cens_scale)
+         ,
+         label = paste0("Event rate: ",  round(status, 2),
+                        "\\\n Cens rate: ", round(cens_rate, 2))
+         ) |>
+  pivot_longer(-c(scale, cens_scale, label), names_to = "rowname", values_to = "Mean") #|>
+  # group_by(cens_scale)
+
+labels_header <- summary_labels |> 
+  # filter(rowname == status)
+  distinct(scale, label) |> 
+  head(4) |> 
+  as.vector()
+```
+
+
 
 ### Fit models
 
@@ -2032,7 +2146,7 @@ system.time(
   grid_est_list.bysize <- lapply(grid_data_bysize,
          function(x) {
            print(paste0("sample size ", x$size))
-           print(paste0("cens_scale ", x$cens_scale))
+           print(paste0("scale ", x$scale))
            
            est_list.tte <- lapply(
              1:k,
@@ -2051,6 +2165,7 @@ system.time(
                    outcome_matrix = data_for_params$y,
                    use_weights = TRUE,
                    func_dim = p0,
+                   basis_type = "sin",
                    verbose = FALSE
                  ),
                  error = function(e) {
@@ -2067,7 +2182,7 @@ system.time(
   )
 )
 
-saveRDS(grid_est_list.bysize, "fit_models/sim_ests_grid_bysize.rds")
+saveRDS(grid_est_list.bysize, "fit_models/sim_ests_grid_bysize_newcens.rds")
 ```
 
 ```{r}
@@ -2110,7 +2225,7 @@ calc_bias_frame_withsize <- function(est_list_grid,
                    names_to = "predictor",
                    values_to = "bias") |> 
       mutate(
-        scale = scale, #data_list$scale,
+        scale = data_list$scale, #data_list$scale,
         size = data_list$size,
         cens_scale = data_list$cens_scale,
         predictor = factor(predictor, levels = unique(predictor))
@@ -2131,17 +2246,88 @@ bias_frame_grid <- calc_bias_frame_withsize(
   grid_est_list.bysize,
   grid_data_bysize
 )
+
+bias_frame_grid
 ```
 
 ```{r}
-bias_frame_grid |> 
-  group_by(predictor, size, cens_scale) |> 
+mse_frame <- bias_frame_grid |> 
+  group_by(predictor, size, scale, cens_scale) |> 
   summarise(
     mse = sum(bias_adjusted^2) / k
   ) |> 
   ungroup() |> 
   mutate(size = factor(size),
-         cens_scale = factor(cens_scale)) |> 
+         cens_scale = factor(cens_scale)) 
+mse_frame
+
+mse_frame_arrange <- mse_frame |> 
+  select(-cens_scale) |> 
+  # pivot_wider(names_from = c(size, scale), values_from = mse, 
+  #             names_glue = "size{size}_scale{scale}")
+  pivot_wider(names_from = scale, values_from = mse) |> 
+  select(-predictor) 
+mse_frame_arrange
+```
+
+#### Latex
+
+```{r}
+mse_frame_arrange
+```
+
+
+```{r}
+row_header = c("Intercept" = 4,
+               "Scalar 1" = 4,
+               "Scalar 2" = 4,
+               "Scalar 3" = 4,
+               "Functional 1" = 4,
+               "Functional 2" = 4,
+               "Functional 3" = 4)
+mse_table.latex <- kable(mse_frame_arrange |> mutate(across(where(is.numeric), ~round(.x, 3))), 
+      format = "latex",
+      booktabs = TRUE, align = "c"#,
+      # col.names = col_names
+      ) |> 
+  pack_rows(index = row_header) |> 
+  add_header_above(c(" " = 1, labels_header$label))
+
+mse_table.latex
+
+cat(mse_table.latex, file = "MSE_sim.tex")
+```
+
+
+```{r}
+headers <- c(" " = 1, 
+             "size100" = 4, 
+             "size500" = 4,
+             "size1000" = 4,
+             "size5000" = 4)
+col_names <- str_split_i(names(mse_frame_arrange), "_", 2)
+col_names[[1]] = "predictor"
+
+mse_table.latex <- kable(mse_frame_arrange |> mutate(across(where(is.numeric), ~round(.x, 3))), 
+      # format = "latex",
+      booktabs = TRUE, align = "c",
+      col.names = col_names
+      ) |> 
+  add_header_above(headers)
+
+mse_table.latex
+
+cat(mse_table.latex, file = "MSE_sim.tex")
+```
+
+
+```{r}
+xtable()
+
+tabular(predictor ~ (size = scale + mse), data = mse_frame)
+
+
+
   ggplot() +
   geom_line(aes(x = size, y = mse, color = predictor, group = predictor)) +
   facet_grid(rows = vars(cens_scale),
@@ -2192,6 +2378,176 @@ bias_frame_grid |>
     title = "Bias in individual parameters beta_j",
     subtitle = "Intercept adjusted by Weibull cumulative baseline \nShape = 1.0"
   )
+```
+
+
+### Confidence intervals
+
+```{r}
+
+calc_ci_frame_withsize <- function(est_list,
+                                   data_list) {
+  
+  nfunc <- ncol(func_basis_0)
+  npred <- ncol(func_basis_0) + 3 + 1
+  n_theta <- length(scalar_beta_real) + 1
+  
+  theta_ci_frame_grid <- data.frame()
+  beta_ci_frame_grid <- data.frame()
+  
+  for (i in 1:length(est_list)) {
+    est_list.tte <- est_list[[i]]
+    data_list.tte <- data_list[[i]]
+    
+    theta_ci_frame <- lapply(1:length(est_list.tte),
+                             function(i) {
+                               x = est_list.tte[[i]]
+                               
+                               ci_theta <- confint_fglm(x, parm = "theta") 
+                        
+                               bind_cols(
+                                 index = rep(i, times = n_theta),
+                                 param_num = 1:n_theta,
+                                 theta_real = c(0, scalar_beta_real),
+                                 theta_est = x$coef[1:(npred - nfunc)],
+                                 ci_theta_l = ci_theta$lower,
+                                 ci_theta_u = ci_theta$upper
+                               )
+                               
+                             }
+    ) |> 
+      bind_rows() |> 
+      mutate(
+        scale = data_list.tte$scale,
+        cens_scale = data_list.tte$cens_scale,
+        size = data_list.tte$size,
+        log_lambda = log(cumu_baseline(t0, scale, sim_shape)),
+        theta_real = ifelse(param_num == 1, log_lambda, theta_real)
+      )
+    
+    
+    beta_ci_frame <- lapply(1:length(est_list.tte),
+                          function(i) {
+                            x = est_list.tte[[i]]
+                            
+                            ci_beta <- confint_fglm(x)
+                            
+                            bind_cols(
+                              index = rep(i, times = length(times)),
+                              time = times,
+                              beta_t_real = beta_t,
+                              beta_t_est = func_basis_0 %*% 
+                                x$coef[(npred - nfunc + 1):npred],
+                              ci_beta_l = ci_beta$lower,
+                              ci_beta_u = ci_beta$upper
+                            )
+                            
+                          }
+  ) |> 
+    bind_rows() |> 
+    mutate(
+        scale = data_list.tte$scale,
+        cens_scale = data_list.tte$cens_scale,
+        size = data_list.tte$size
+      )
+    
+    theta_ci_frame_grid <- rbind(theta_ci_frame_grid, theta_ci_frame)
+    beta_ci_frame_grid <- rbind(beta_ci_frame_grid, beta_ci_frame)
+  }
+  list(
+    theta = theta_ci_frame_grid,
+    beta = beta_ci_frame_grid
+  )
+}
+
+```
+
+
+```{r}
+ci_frame_grid <- calc_ci_frame_withsize(
+  grid_est_list.bysize,
+  grid_data_bysize
+)
+
+ci_frame_grid
+```
+
+
+```{r}
+theta_coverage <- ci_frame_grid$theta |> 
+  mutate(covers = as.numeric(theta_real <= ci_theta_u & theta_real >= ci_theta_l)) |> 
+  select(scale, cens_scale, size, index, param_num, covers) |> 
+  print()
+
+beta_t_coverage <- ci_frame_grid$beta |> 
+  mutate(
+    covers = as.numeric(beta_t_real >= ci_beta_l & 
+                   beta_t_real <= ci_beta_u)
+    # covers = sum(coverage) / length(coverage)
+    ) |> 
+  select(scale, cens_scale, size, index, param_num = time, covers) |> 
+  print()
+
+```
+
+
+```{r}
+theta_coverage_summary <- theta_coverage |> 
+  group_by(scale, cens_scale, size, param_num) |> 
+  summarise(coverage_prob = mean(covers)) |> 
+  print()
+
+beta_t_coverage_summary <- beta_t_coverage |> 
+  group_by(scale, cens_scale, size, index) |> 
+  summarise(covers_all_t = as.numeric(sum(covers) == length(covers))) |> 
+  group_by(scale, cens_scale, size) |> 
+  summarise(coverage_prob = mean(covers_all_t)) |> 
+  print()
+```
+
+#### Latex
+
+```{r}
+
+bind_rows(
+  theta_coverage_summary |> 
+    pivot_wider(id_cols = c(param_num, size), names_from = scale, values_from = coverage_prob) |> 
+    arrange(param_num, size) |> 
+    select(-param_num),
+  beta_t_coverage_summary |> 
+    pivot_wider(id_cols = size, names_from = scale, values_from = coverage_prob)
+)
+
+beta_t_coverage_summary |> 
+    pivot_wider(id_cols = size, names_from = scale, values_from = coverage_prob)
+```
+
+
+```{r}
+row_header = c("Intercept" = 4,
+               "S1" = 4,
+               "S2" = 4,
+               "S3" = 4,
+               "beta_t" = 4)
+coverage_table.latex <- kable(
+  bind_rows(
+    theta_coverage_summary |> 
+      pivot_wider(id_cols = c(param_num, size), names_from = scale, values_from = coverage_prob) |> 
+      arrange(param_num, size) |> 
+      select(-param_num),
+    beta_t_coverage_summary |> 
+      pivot_wider(id_cols = size, names_from = scale, values_from = coverage_prob)
+  ), 
+  format = "latex",
+  booktabs = TRUE, align = "c"#,
+  # col.names = col_names
+) |> 
+  pack_rows(index = row_header) |> 
+  add_header_above(c(" " = 1, labels_header$label))
+
+coverage_table.latex
+
+cat(coverage_table.latex, file = "coverage_sim.tex")
 ```
 
 
