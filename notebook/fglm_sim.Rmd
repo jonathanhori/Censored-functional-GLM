@@ -738,7 +738,7 @@ sim_data$X
 ```
 
 
-## Time to event outcomes, No intercept, With censoring
+## OLD: Time to event outcomes, No intercept, With censoring
 
 Simulate 100 datasets of 2000 subjects. Compare alternate scale parameters for the 
 Weibull baseline hazard and exponential censoring distribution. 
@@ -1962,6 +1962,7 @@ interval <- list(
 
 
 
+
 ## Evaluate error as sample size varies
 
 ```{r}
@@ -2004,9 +2005,10 @@ beta_sim
 # cens_scale <- c(0.005, 0.05, 0.1, 0.5)
 
 cens_scale <- 0.05
-scale <- c(0.005, 0.05, 0.1, 0.5)
+scale <- c(0.0055, 0.0147, 0.06, 0.17, 0.51) #c(0.005, 0.0147, 0.05, 0.1, 0.5)
+# event rates (5%, 12%, 30%, 50%, 70%)
 
-sizes <- c(100, 500, 1000, 5000)
+sizes <- c(200, 500, 1000, 5000)
 sim_shape <- 1.0
 
 combs <- expand.grid(
@@ -2017,6 +2019,100 @@ combs <- expand.grid(
 ```
 
 Simulate data
+
+```{r}
+simulate_full_data_with_reps <- function(reps,
+                                         n, 
+                                         func_times,
+                                         func_trunc,
+                                         func_basis,
+                                         sim_coefs,
+                                         event_shape,
+                                         event_scale,
+                                         cens_scale,
+                                         t0) {
+  data <- lapply(
+    1:reps,
+    function(x) {
+      # Generate X(t)
+      func_data <- simulate_functional_dataset(n,
+                                               func_trunc,
+                                               func_times,
+                                               func_basis
+      )
+      
+      # Generate Z
+      scalar_data <- simulate_binomial_dataset(n)
+      
+      dat <- cbind(
+        scalar_data,
+        func_data$epsilon
+      ) |> 
+        select(-any_of(c("id", "ID")))
+      
+      # Generate T, y
+      outcomes <- sim_surv_outcomes(
+        sim_coefs, 
+        dat, 
+        shape = event_shape, 
+        scale = event_scale,
+        cens_exp_rate = cens_scale,
+        time_cutoff = t0
+      ) |> 
+        process_surv_outcomes(time_cutoff = t0)
+      
+      return(
+        list(
+          X = func_data$X,
+          epsilon = func_data$epsilon,
+          Z = scalar_data,
+          y = outcomes
+        )
+      )
+    }
+  )
+  
+  
+  lapply(data, 
+         function(dat) {
+           list(
+             event = dat$y$status |> mean(),
+             cens = dat$y$cens_status |> mean()
+           )
+         }
+  ) |> 
+    bind_rows() |> 
+    colMeans() |> 
+    print()
+  
+  return(data)
+}
+
+
+```
+
+Determine scale parameter that results in desired event and censoring rates
+
+```{r}
+set.seed(123)
+size = 500
+scale = 0.0055
+# data[[1]]$y$
+data <- simulate_full_data_with_reps(reps = k,
+                                         n = size, 
+                                         func_times = times,
+                                         func_trunc = p_sim,
+                                         func_basis = func_basis_sim,
+                                         sim_coefs = beta_sim,
+                                         event_shape = sim_shape,
+                                         event_scale = scale,
+                                         cens_scale = cens_scale,
+                                         t0 = t0)
+
+
+```
+
+
 ```{r, eval = F}
 set.seed(123)
 # map over scales for Weibull baseline hazard, and exponentital scale param for censoring
@@ -2026,46 +2122,16 @@ grid_data_bysize <- map2(
   function(size,
            scale) {
     # Simulate k-many datasets
-    data <- lapply(
-      1:k,
-      function(x) {
-        # Generate X(t)
-        func_data <- simulate_functional_dataset(size,
-                                                 p_sim,
-                                                 times,
-                                                 func_basis_sim
-        )
-        
-        # Generate Z
-        scalar_data <- simulate_binomial_dataset(size)
-        
-        dat <- cbind(
-          scalar_data,
-          func_data$epsilon
-        ) |> 
-          select(-any_of(c("id", "ID")))
-        
-        # Generate T, y
-        outcomes <- sim_surv_outcomes(
-          beta_sim, 
-          dat, 
-          shape = sim_shape, 
-          scale = scale,
-          cens_exp_rate = cens_scale,
-          time_cutoff = t0
-        ) |> 
-          process_surv_outcomes(time_cutoff = t0)
-        
-        return(
-          list(
-            X = func_data$X,
-            epsilon = func_data$epsilon,
-            Z = scalar_data,
-            y = outcomes
-          )
-        )
-      }
-    )
+    data <- simulate_full_data_with_reps(reps = k,
+                                         n = size, 
+                                         func_times = times,
+                                         func_trunc = p_sim,
+                                         func_basis = func_basis_sim,
+                                         sim_coefs = beta_sim,
+                                         event_shape = sim_shape,
+                                         event_scale = scale,
+                                         cens_scale = cens_scale,
+                                         t0 = t0)
     
     list(
       size = size,
@@ -2076,18 +2142,18 @@ grid_data_bysize <- map2(
   }
 )
 
-saveRDS(grid_data_bysize, "data/grid_data_bysize_newcens.rds")
+saveRDS(grid_data_bysize, "data/grid_data_bysize_newcens_022024.rds")
 ```
 
 ```{r, echo = F}
-grid_data_bysize <- readRDS("data/grid_data_bysize.rds")
+grid_data_bysize <- readRDS("data/grid_data_bysize_newcens_022024.rds")
 ```
 
 ```{r}
 summary_list <- lapply(grid_data_bysize,
        function(x) {
          print(paste0("Sample size: ", x$size))
-         print(paste0("Cens_scale: ", x$scale))
+         print(paste0("Scale: ", x$scale))
          print(paste0("Cens_scale: ", x$cens_scale))
          
          rbind(
@@ -2107,14 +2173,19 @@ summary_list <- lapply(grid_data_bysize,
              unlist() |> 
              summary()
          ) |> 
-           cbind(scale = x$scale,
+           cbind(
+             scale = x$scale,
            cens_scale = x$cens_scale,
-           size = x$size) |> print()
+           size = x$size
+           ) |> print()
        })
+
+
+summary_list
 ```
 
 ```{r}
-
+summary_labels
 summary_labels <- lapply(summary_list, function(x) as.data.frame(x) |>
                            rownames_to_column()) |> 
   bind_rows() |> 
@@ -2133,8 +2204,10 @@ summary_labels <- lapply(summary_list, function(x) as.data.frame(x) |>
 labels_header <- summary_labels |> 
   # filter(rowname == status)
   distinct(scale, label) |> 
-  head(4) |> 
+  head(5) |> 
   as.vector()
+
+lapply(labels_header$label, print)
 ```
 
 
@@ -2182,11 +2255,11 @@ system.time(
   )
 )
 
-saveRDS(grid_est_list.bysize, "fit_models/sim_ests_grid_bysize_newcens.rds")
+saveRDS(grid_est_list.bysize, "fit_models/sim_ests_grid_bysize_newcens_022024.rds")
 ```
 
 ```{r}
-grid_est_list.bysize <- readRDS("fit_models/sim_ests_grid_bysize.rds")
+grid_est_list.bysize <- readRDS("fit_models/sim_ests_grid_bysize_newcens_022024.rds")
 ```
 
 
@@ -2206,33 +2279,100 @@ calc_bias_frame_withsize <- function(est_list_grid,
     beta_frame <- as.data.frame(do.call(cbind, betas)) |> t()
     colnames(beta_frame) <- names(beta_sim)
     
-    # log_lambdas = lapply(1:length(data_list$data),
-    #                      function(rep) {
-    #                        log(breslow(est_list.tte[[rep]]$fitdata$X,
-    #                                    est_list.tte[[rep]]$coef,
-    #                                    data_list$data[[rep]]$y)$at_eval)
-    #                      }) |> unlist()
+    log_lambdas = rep(log(cumu_baseline(t0, data_list$scale, sim_shape)),
+                      length(data_list$data)
+    )
     
     subtract_frame <- rep(c(0, beta_sim[1:ncol(beta_frame)-1]), 
                           each = nrow(beta_frame)) |> 
       matrix(ncol = ncol(beta_frame))
-    subtract_frame[, 1] <- subtract_frame[, 1] #+ log_lambdas
     
-    bias_frame <- beta_frame - subtract_frame
-    bias_frame <- bias_frame |> 
-      as_tibble() |> 
-      pivot_longer(everything(),
-                   names_to = "predictor",
-                   values_to = "bias") |> 
+    subtract_frame[, 1] <- subtract_frame[, 1] + log_lambdas
+    
+    se <- lapply(est_list.tte, function(x) se_fglm(x))
+    se_frame <- as.data.frame(do.call(cbind, se)) |> t()
+    colnames(se_frame) <- names(beta_sim)
+    # print(se_frame)
+    # beta_frame |>
+    #     as_tibble() |>
+    #     pivot_longer(everything(),
+    #                  names_to = "predictor",
+    #                  values_to = "estimate") |> 
+    #     mutate(reps = rep(1:length(data_list$data), each = ncol(beta_frame))) |> 
+    #   print()
+    # se_frame |> 
+    #       as_tibble() |> 
+    #       pivot_longer(everything(),
+    #                    names_to = "predictor",
+    #                    values_to = "se") |> 
+    #       mutate(reps = rep(1:length(data_list$data), each = ncol(beta_frame))) |> 
+    #   print()
+    
+    # beta_frame |> print()
+    # subtract_frame |> print()
+    
+    
+    # beta_frame |>
+    #   as_tibble() |>
+    #   pivot_longer(everything(),
+    #                names_to = "predictor",
+    #                values_to = "estimate") |>
+    #   mutate(reps = rep(1:length(data_list$data), each = ncol(beta_frame))) |> 
+    #   print()
+    # subtract_frame |> 
+    #   as_tibble() |> 
+    #   pivot_longer(everything(),
+    #                names_to = "predictor",
+    #                values_to = "value") |> 
+    #   print()
+    
+    bias_frame <- left_join(
+      beta_frame |>
+        as_tibble() |>
+        pivot_longer(everything(),
+                     names_to = "predictor",
+                     values_to = "estimate") |> 
+        mutate(reps = rep(1:length(data_list$data), each = ncol(beta_frame))),
+      subtract_frame |>
+        as_tibble() |>
+        pivot_longer(everything(),
+                     names_to = "predictor",
+                     values_to = "value") |> 
+        mutate(reps = rep(1:length(data_list$data), each = ncol(beta_frame))),
+      by = c("predictor", "reps")
+    ) |>
+      left_join(
+        se_frame |> 
+          as_tibble() |> 
+          pivot_longer(everything(),
+                       names_to = "predictor",
+                       values_to = "se") |> 
+          mutate(reps = rep(1:length(data_list$data), each = ncol(beta_frame))),
+        by = c("predictor", "reps")
+      ) |> 
       mutate(
-        scale = data_list$scale, #data_list$scale,
+        # bias = estimate - value,
+        scale = data_list$scale,
         size = data_list$size,
         cens_scale = data_list$cens_scale,
         predictor = factor(predictor, levels = unique(predictor))
-        ,
-        log_lambda = log(cumu_baseline(t0, scale, sim_shape)),
-        bias_adjusted = ifelse(predictor == "V1", bias - log_lambda, bias)
       )
+    
+    # bias_frame <- beta_frame - subtract_frame
+    # bias_frame <- bias_frame |> 
+    #   as_tibble() |> 
+    #   pivot_longer(everything(),
+    #                names_to = "predictor",
+    #                values_to = "bias") |> 
+    #   mutate(
+    #     scale = data_list$scale,
+    #     size = data_list$size,
+    #     cens_scale = data_list$cens_scale,
+    #     predictor = factor(predictor, levels = unique(predictor)),
+    #     # ,
+    #     # log_lambda = log(cumu_baseline(t0, scale, sim_shape)),
+    #     # bias_adjusted = ifelse(predictor == "V1", bias - log_lambda, bias)
+    #   )
     
     bias_frame_grid <- rbind(bias_frame_grid, bias_frame)
   }
@@ -2248,36 +2388,102 @@ bias_frame_grid <- calc_bias_frame_withsize(
 )
 
 bias_frame_grid
+
+
+se_fglm(grid_est_list.bysize[[1]][[1]])
+
 ```
 
 ```{r}
+
 mse_frame <- bias_frame_grid |> 
   group_by(predictor, size, scale, cens_scale) |> 
+  mutate(
+    mean_est = mean(estimate),
+    error = value - estimate,
+    value_m_mean_est = value - mean_est,
+    est_m_mean_est = estimate - mean_est,
+    count = n(),
+    bias_sq = value_m_mean_est ^ 2,
+    est_m_mean_est_sq = est_m_mean_est ^ 2
+  ) |> 
   summarise(
-    mse = sum(bias_adjusted^2) / k
+    mse = mean(error ^ 2),
+    bias_sq = mean(bias_sq), # should not change
+    variance_est = mean(est_m_mean_est_sq),
+    mean_var = mean(se ^ 2)
   ) |> 
   ungroup() |> 
-  mutate(size = factor(size),
-         cens_scale = factor(cens_scale)) 
-mse_frame
+  mutate(bias = sqrt(bias_sq),
+         se_est = sqrt(variance_est),
+         mean_se = sqrt(mean_var),
+         size = factor(size),
+         scale = factor(scale),
+         cens_scale = factor(cens_scale)) |> 
+  select(-mean_var, -bias_sq, -variance_est) |>
+  print()
+
+
+# mse_frame <- bias_frame_grid |> 
+#   group_by(predictor, size, scale, cens_scale) |> 
+#   summarise(
+#     mse = sum(bias_adjusted^2) / k
+#   ) |> 
+#   ungroup() |> 
+#   mutate(size = factor(size),
+#          cens_scale = factor(cens_scale)) 
+# mse_frame
 
 mse_frame_arrange <- mse_frame |> 
   select(-cens_scale) |> 
   # pivot_wider(names_from = c(size, scale), values_from = mse, 
   #             names_glue = "size{size}_scale{scale}")
-  pivot_wider(names_from = scale, values_from = mse) |> 
-  select(-predictor) 
-mse_frame_arrange
+  pivot_wider(names_from = scale, values_from = c(mse, bias, se_est, mean_se),
+              names_sort = FALSE) |> 
+  select(-predictor) |> 
+  print()
+# mse_frame
+  
+
+
+new_order <- c("size", 
+               mse_frame_arrange |> 
+                 select(-size) |> 
+                 names() |> 
+                 tibble() |> 
+                 select(colname = "names(select(mse_frame_arrange, -size))") |> 
+                 mutate(
+                   num = str_extract(colname, "[^_]+$"),
+                   metric = str_remove(colname, "_[^_]+$"),
+                   metric = factor(metric, levels = c("mse", "bias", "se_est", "mean_se")) 
+                 ) |> 
+                 arrange(num, metric) |> 
+                 pull(colname) 
+)
+
+mse_frame_arrange <- mse_frame_arrange |> 
+  select(new_order) |> 
+  print()
+
 ```
 
 #### Latex
 
 ```{r}
+
 mse_frame_arrange
 ```
 
 
 ```{r}
+row_header$label
+header_label_list <- as.list(labels_header$label)
+vals = rep(4, length(labels_header$label))
+
+names(vals) <- labels_header$label
+vals
+
+# rows are ordered by predictor
 row_header = c("Intercept" = 4,
                "Scalar 1" = 4,
                "Scalar 2" = 4,
@@ -2291,11 +2497,10 @@ mse_table.latex <- kable(mse_frame_arrange |> mutate(across(where(is.numeric), ~
       # col.names = col_names
       ) |> 
   pack_rows(index = row_header) |> 
-  add_header_above(c(" " = 1, labels_header$label))
-
+  add_header_above(c(" " = 1, vals))
 mse_table.latex
 
-cat(mse_table.latex, file = "MSE_sim.tex")
+cat(mse_table.latex, file = "MSE_sim_2.tex")
 ```
 
 
