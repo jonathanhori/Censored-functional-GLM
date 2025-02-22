@@ -424,10 +424,14 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
     # functional predictors need to be computed given functional basis type and dimension
     if (basis_type == "eigen") {
       
-      fpca_input <- MakeFPCAInputs(functional_design_matrix$id, 
+      fpca_input <- MakeFPCAInputs(functional_design_matrix |> 
+                                     select(any_of(c("id", "ID"))) |> 
+                                     pull(), 
                                    functional_design_matrix$time, 
                                    functional_design_matrix$value)
       
+      # print(fpca_input$Ly)
+      # print(fpca_input$Lt)
       fpca_obj <- FPCA(fpca_input$Ly, fpca_input$Lt,
                        list(methodSelectK = func_dim))
       # print(ncol(fpca_obj$phi))
@@ -912,5 +916,8 @@ confint_fglm <- function(object,
 }
 
 
+se_fglm <- function(object) {
+  sqrt(diag(object$Theta) / nrow(object$fitdata$y))
+}
 
 
