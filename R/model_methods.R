@@ -171,7 +171,7 @@ calc_Gamma_beta <- function(data_matrix,
 }
 
 
-calc_eigenbasis <- function(ids, times, values) {
+calc_eigenbasis <- function(ids, times, values, trunc_dim) {
   fpca_input <- MakeFPCAInputs(ids, 
                                times, 
                                values)
@@ -179,10 +179,10 @@ calc_eigenbasis <- function(ids, times, values) {
   # print(fpca_input$Ly)
   # print(fpca_input$Lt)
   fpca_obj <- FPCA(fpca_input$Ly, fpca_input$Lt,
-                   list(methodSelectK = func_dim))
+                   list(methodSelectK = trunc_dim))
   # print(ncol(fpca_obj$phi))
   f_basis <- fpca_obj$phi
-  colnames(f_basis) = paste0("rho", 1:func_dim)
+  colnames(f_basis) = paste0("rho", 1:trunc_dim)
   
   return(f_basis)
 }
@@ -429,47 +429,102 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
     simplify_expression = FALSE
   }
   
-  # If func_dim >= 1, then functional data needs to be processed
-  if (func_dim < 1) {
+  
+  trajectory_names <- colnames(functional_design_matrix |> 
+                                 select(-any_of(c("id", "ID", "time"))))
+  
+  if (length(func_dim) == 1) {
+    func_dim <- rep(func_dim, length(trajectory_names))
+  } else {
+    func_dim <- func_dim
+  }
+  num_func_preds <- sum(func_dim)
+  
+  
+  if ((length(func_dim) == 0)) { # functional predictors are precomputed or not needed
     X <- as.matrix(scalar_design_matrix)
     f_basis = NA
-    # functional predictors are precomputed or not needed
-  } else {
+    f_basis_list <- NA
+    f_basis_joined <- NA
+    
+  } else { # If func_dim >= 1, then functional data needs to be processed
     f_times <- unique(functional_design_matrix$time)
-    if (is.null(dim(f_basis))) {
-      # print("creating basis")
-    # functional predictors need to be computed given functional basis type and dimension
-    if (basis_type == "eigen") {
-      f_basis <- calc_eigenbasis(functional_design_matrix |> 
-                                   select(any_of(c("id", "ID"))) |> 
-                                   pull(),
-                                 functional_design_matrix$time,
-                                 functional_design_matrix$value
+    if (is.null(dim(f_basis))) { # functional basis is not provided
+      # functional predictors need to be computed given functional basis type and dimension
+      if (basis_type == "eigen") {
+        
+        # Perform FPCA for each trajectory
+        f_basis_list <- lapply(1:length(trajectory_names),
+                               function(i) {
+                                 name <- trajectory_names[[i]]
+                                 dim <- func_dim[[i]]
+                                 f_basis <- calc_eigenbasis(functional_design_matrix |> 
+                                                   select(any_of(c("id", "ID"))) |> 
+                                                   pull(),
+                                                 functional_design_matrix$time,
+                                                 functional_design_matrix[[name]],
+                                                 dim
                                  )
-      
-    } else {
-      f_basis <- create_basis(func_dim, 
-                              f_times,
-                              basis_type)
-    }
+                                 colnames(f_basis) <- paste0(name, "_", 
+                                                             colnames(f_basis))
+                                   # c("id", 
+                                   #                      paste0(name, "_", 
+                                   #                             colnames(f_basis))#[2:ncol(f_basis)]))
+                                 # )
+                                 return(f_basis)
+                               })
+        names(f_basis_list) <- trajectory_names
+
+        
+      } else {
+        f_basis_list <- lapply(1:length(trajectory_names),
+                               function(i) {
+                                 f_basis <- create_basis(func_dim, 
+                                                         f_times,
+                                                         basis_type)
+                               })
+        names(f_basis_list) <- trajectory_names
+        
+      }
     }
     
-    # print(f_basis)
-    
-    # ids <- functional_design_matrix$ID
-    f_preds <- process_functional_data(nrow(scalar_design_matrix), #functional_design_matrix$ID, #ids[seq.int(1L, length(ids), by = nrow(basis))], # friendly for bootstrapping ids
-                                       functional_design_matrix$time,
-                                       functional_design_matrix$value,
-                                       f_basis)
-    # print(f_preds)
-    # print(scalar_design_matrix)
-    X <- as.matrix(
-      cbind(
-        scalar_design_matrix,
-        f_preds |> select(-id)
-      )
+    # Calculate functional predictors from bases
+    f_pred_list <- lapply(1:length(f_basis_list),
+                          function(i) {
+                            name <- names(f_basis_list)[[i]]
+                            f_preds <- process_functional_data(
+                              nrow(scalar_design_matrix),
+                              functional_design_matrix$time,
+                              functional_design_matrix[[name]],
+                              f_basis_list[[i]])
+                            colnames(f_preds) <- c("id",
+                                                   paste0(name, "_",
+                                                          colnames(f_preds[2:ncol(f_preds)]))
+                            )
+                            return(f_preds)
+                          }
     )
-    # print(X)
+    names(f_pred_list) <- names(f_basis_list)
+    # combine all basis columns across functional predictors
+    f_basis_joined <- do.call(cbind, f_basis_list)
+    
+    if (length(f_pred_list) == 1) { # only one trajectory
+      X <- as.matrix(
+        cbind(
+          scalar_design_matrix,
+          f_pred_list[[1]] |> select(-id)
+        )
+      )
+    } else { # multiple trajectories
+      X <- as.matrix(
+        cbind(
+          scalar_design_matrix,
+          reduce(f_pred_list, left_join, by = "id") |> select(-id)
+        )
+      )
+      
+    }
+    
   }
   
   if (!exists("fpca_obj")) {fpca_obj <- NA}
@@ -505,8 +560,9 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
   
   n <- nrow(X)
   npred <- ncol(X)
+
   
-  ###########
+  ###############
   # gee_data <- bind_cols(
   #   id = 1:n,
   #   status = y[, "status"],
@@ -602,17 +658,13 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
   }
   
   ############
-  # Beta+t
-  # print(npred)
-  # print(func_dim)
-  # print((npred - func_dim + 1))
-  # print(length(beta_curr))
-  # print(ncol(f_basis))
-  if (func_dim > 0) {
+  # Beta(t)
+  if (num_func_preds > 0) {
     beta_t <- bind_cols(
       times = f_times,
-      beta = f_basis %*% beta_curr[(npred - func_dim + 1):npred]
+      beta = f_basis_joined %*% beta_curr[(npred - num_func_preds + 1):npred]
     )
+    # print(beta_t)
   } else {
     beta_t = NA
   }
@@ -635,6 +687,8 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
     "weights" = weights,
     "ghat_t" = ghat_t,
     "f_basis" = f_basis,
+    "f_basis_list" = f_basis_list,
+    "f_basis_joined" = f_basis_joined,
     # "Var_inv" = Var_inv,
     "Gamma_beta" = Gamma_beta,
     "I_beta" = I_beta,
