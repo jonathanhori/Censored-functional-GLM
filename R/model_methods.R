@@ -170,6 +170,23 @@ calc_Gamma_beta <- function(data_matrix,
   # return(Gamma_beta)
 }
 
+
+calc_eigenbasis <- function(ids, times, values) {
+  fpca_input <- MakeFPCAInputs(ids, 
+                               times, 
+                               values)
+  
+  # print(fpca_input$Ly)
+  # print(fpca_input$Lt)
+  fpca_obj <- FPCA(fpca_input$Ly, fpca_input$Lt,
+                   list(methodSelectK = func_dim))
+  # print(ncol(fpca_obj$phi))
+  f_basis <- fpca_obj$phi
+  colnames(f_basis) = paste0("rho", 1:func_dim)
+  
+  return(f_basis)
+}
+
 ################################################################################
 fit_cens_fglm <- function(design_matrix,
                           outcome_matrix,
@@ -423,20 +440,13 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
       # print("creating basis")
     # functional predictors need to be computed given functional basis type and dimension
     if (basis_type == "eigen") {
+      f_basis <- calc_eigenbasis(functional_design_matrix |> 
+                                   select(any_of(c("id", "ID"))) |> 
+                                   pull(),
+                                 functional_design_matrix$time,
+                                 functional_design_matrix$value
+                                 )
       
-      fpca_input <- MakeFPCAInputs(functional_design_matrix |> 
-                                     select(any_of(c("id", "ID"))) |> 
-                                     pull(), 
-                                   functional_design_matrix$time, 
-                                   functional_design_matrix$value)
-      
-      # print(fpca_input$Ly)
-      # print(fpca_input$Lt)
-      fpca_obj <- FPCA(fpca_input$Ly, fpca_input$Lt,
-                       list(methodSelectK = func_dim))
-      # print(ncol(fpca_obj$phi))
-      f_basis <- fpca_obj$phi
-      colnames(f_basis) = paste0("rho", 1:func_dim)
     } else {
       f_basis <- create_basis(func_dim, 
                               f_times,
