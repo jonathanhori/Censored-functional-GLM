@@ -98,8 +98,41 @@ bootstrap_resample <- function(working_data) {
 
 # Adapted from:
 # https://stackoverflow.com/questions/16357962/r-split-numeric-vector-at-position
-split_by_length <- function(x, pos) {
+split_vector_by_length <- function(x, pos) {
   pos <- cumsum(pos)+1
   stopifnot(max(pos) == length(x) +1)
   unname(split(x, cumsum(seq_along(x) %in% pos)))
+}
+
+
+
+split_matrix_by_length <- function(x, pos) {
+  pos <- cumsum(pos)+1
+  stopifnot(max(pos) == length(x) +1)
+  unname(split(x, cumsum(seq_along(x) %in% pos)))
+}
+
+
+split_matrix_by_length <- function(mat, sizes) {
+  
+  # print(mat)
+  stopifnot(nrow(mat) == ncol(mat), sum(sizes) == nrow(mat))  # Ensure square matrix and valid block sizes
+  
+  pos <- cumsum(sizes)  # Compute cumulative row/column positions
+  start <- c(1, head(pos + 1, -1))  # Start indices for each block
+  
+  lapply(seq_along(sizes), function(i) {
+    mat[start[i]:pos[i], start[i]:pos[i], drop = FALSE]
+  })
+}
+
+# Splits a tibble by group while naming groups
+# From: https://github.com/tidyverse/dplyr/issues/4223
+named_group_split <- function(.tbl, ...) {
+  grouped <- group_by(.tbl, ...)
+  names <- rlang::inject(paste(!!!group_keys(grouped), sep = " / "))
+  
+  grouped %>% 
+    group_split() %>% 
+    rlang::set_names(names)
 }

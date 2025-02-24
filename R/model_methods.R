@@ -689,7 +689,7 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
     #     traj = trajectory_names[[1]]
     #   )
     # }
-    beta_jk.split <- split_by_length(beta_curr[(nscalar + 1):length(beta_curr)],
+    beta_jk.split <- split_vector_by_length(beta_curr[(nscalar + 1):length(beta_curr)],
                                      func_dim)
     beta_t <- lapply(1:length(f_basis_list),
                      function(i) {
@@ -724,7 +724,8 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
     "InvHessian" = as.matrix(InvHessian),
     "weights" = weights,
     "ghat_t" = ghat_t,
-    "f_basis" = f_basis,
+    # "nfunc" = func_dim,
+    "f_basis" = f_basis_list[[1]], # only here for backward compatability
     "f_basis_list" = f_basis_list,
     "f_basis_joined" = f_basis_joined,
     # "Var_inv" = Var_inv,
@@ -736,6 +737,10 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
     "fitdata" = list(
       "X" = X,
       "y" = y
+    ),
+    "dims" = list(
+      "nfunc" = func_dim,
+      "nscalar" = nscalar
     ),
     "fpca_obj" = fpca_obj
   )
@@ -922,6 +927,28 @@ predict_fglm <- function(object,
 }
 
 
+compute_interval <- function(beta_t_hat,
+                             alpha,
+                             basis,
+                             decomp,
+                             trunc_dim) {
+  beta_t_hat <- beta_t_hat$beta
+  
+  if (trunc_dim == 1) {
+    value_inv <- 1 / decomp$values
+  } else {
+    value_inv <- diag(1 /decomp$values)
+  }
+  omega_squared <- (basis %*% decomp$vectors) ^ 2
+  summand <- omega_squared %*% value_inv
+  
+  interval <- list(
+    "lower" = beta_t_hat - sqrt(alpha * rowSums(summand)),
+    "upper" =  beta_t_hat + sqrt(alpha * rowSums(summand))
+  )
+}
+
+
 confint_fglm <- function(object, 
                          parm = "beta",
                          func_basis = NA,
@@ -937,17 +964,20 @@ confint_fglm <- function(object,
   
   X <- object$fitdata$X
   betahat <- object$coef
-  if (all(is.na(func_basis)) & parm == "beta") {
-    func_basis <- object$f_basis
-  }
   
   
-  nfunc <- ncol(func_basis)
+  nfunc <- object$dims$nfunc #ncol(func_basis)
+  nscalar <- object$dims$nscalar
   npred <- ncol(X)
   n <- nrow(X)
   
-  # c_alpha <- (npred + sqrt(2 * npred) * -qnorm((1 - level) / 2)) / n
+  # Theta_diags <- split_matrix_by_length(Theta, nfunc)
+  
+  # array of c_alphas
   c_alpha <- (npred + sqrt(2 * npred) * qnorm(level)) / n
+  # c_alpha <- lapply(npred, 
+  #                   function(p) (p + sqrt(2 * p) * qnorm(level)) / n) |> 
+  #   unlist()
   decomp <- eigen(Theta, symmetric = TRUE)
   
   if (parm == "mu") {
@@ -973,34 +1003,46 @@ confint_fglm <- function(object,
       "upper" =  etahat + sqrt(c_alpha * rowSums(summand))
     )
   } else if (parm == "beta") {
-    Theta_inv <- chol2inv(chol(Theta))
-    Theta_22_inv <- Theta_inv[(npred - nfunc + 1):npred, (npred - nfunc + 1):npred]
-    Theta_22 <- chol2inv(chol(Theta_22_inv))
-    c1_alpha <- (nfunc + sqrt(2 * nfunc) * qnorm(level)) / n
-    decomp_22 <- eigen(Theta_22, symmetric = TRUE)
-    
-    # basis_mat <- cbind(
-    #   matrix(0, nrow = nrow(func_basis), ncol = npred - ncol(func_basis)),
-    #   func_basis
-    # )
-    
-    # beta_t_hat <- object$beta_t
-    beta_t_hat <- func_basis %*% betahat[(npred - nfunc + 1):npred]
-    
-    if (length((npred - nfunc + 1):npred) == 1) {
-      value_inv <- 1 / decomp_22$values
-    } else {
-      value_inv <- diag(1 /decomp_22$values)
+    if (all(is.na(func_basis))) {
+      func_basis <- object$f_basis_list
     }
-    omega_squared <- (func_basis %*% decomp_22$vectors) ^ 2
-    summand <- omega_squared %*% value_inv
     
-    interval <- list(
-      "lower" = beta_t_hat - sqrt(c1_alpha * rowSums(summand)),
-      "upper" =  beta_t_hat + sqrt(c1_alpha * rowSums(summand))
-    )
+    Theta_inv <- chol2inv(chol(Theta))
+    
+    # Extract block diagonal elements of Theta corresponding to covariance 
+    # matrices of beta_k(t)
+    Theta_inv_diags <- split_matrix_by_length(
+      Theta_inv[(nscalar + 1):npred, (nscalar + 1):npred],
+      nfunc)
+    Theta_kk <- lapply(Theta_inv_diags, function(Mat) chol2inv(chol(Mat)))
+    c1_alpha <- lapply(nfunc, 
+           function(p) (p + sqrt(2 * p) * qnorm(level)) / n) |> 
+      unlist()
+    decomp_kk <- lapply(Theta_kk, function(Mat) eigen(Mat, symmetric = TRUE))
+    
+    # For one functional trajectory only
+    # Theta_22_inv <- Theta_inv[(npred - nfunc + 1):npred, (npred - nfunc + 1):npred]
+    # Theta_22 <- chol2inv(chol(Theta_22_inv))
+    # c1_alpha <- (nfunc + sqrt(2 * nfunc) * qnorm(level)) / n
+    # decomp_22 <- eigen(Theta_22, symmetric = TRUE)
+    
+    beta_t_hat <- object$beta_t
+    beta_t_hat_list <- named_group_split(beta_t_hat, traj)
+    # beta_t_hat <- func_basis %*% betahat[(npred - nfunc + 1):npred]
+    
+    interval <- lapply(1:length(beta_t_hat_list),
+                       function(i) {
+                         compute_interval(beta_t_hat_list[[i]],
+                                          c1_alpha[[i]],
+                                          func_basis[[i]],
+                                          decomp_kk[[i]],
+                                          nfunc[[i]])
+                       })
+    names(interval) = names(beta_t_hat_list)
+    
+    
   } else if (parm == "theta") { # scalar predictors
-    theta_hat <- betahat[1:(npred - nfunc)]
+    theta_hat <- betahat[1:nscalar]
     Theta_inv <- chol2inv(chol(Theta))
     Theta_11_inv <- Theta_inv[1:(npred - nfunc), 1:(npred - nfunc)]
     
