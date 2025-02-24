@@ -433,13 +433,15 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
   trajectory_names <- colnames(functional_design_matrix |> 
                                  select(-any_of(c("id", "ID", "time"))))
   
-  if (length(func_dim) == 1) {
+  if (length(func_dim) == 1) { # only 1 int is provided, all trajectories trunctated at the same p
     func_dim <- rep(func_dim, length(trajectory_names))
   } else {
     func_dim <- func_dim
   }
   num_func_preds <- sum(func_dim)
   
+  # ensure each trajectory has its own truncation param
+  stopifnot(length(func_dim) == length(trajectory_names))
   
   if ((length(func_dim) == 0)) { # functional predictors are precomputed or not needed
     X <- as.matrix(scalar_design_matrix)
@@ -448,7 +450,9 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
     f_basis_joined <- NA
     
   } else { # If func_dim >= 1, then functional data needs to be processed
+    
     f_times <- unique(functional_design_matrix$time)
+    
     if (is.null(dim(f_basis))) { # functional basis is not provided
       # functional predictors need to be computed given functional basis type and dimension
       if (basis_type == "eigen") {
@@ -458,12 +462,13 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
                                function(i) {
                                  name <- trajectory_names[[i]]
                                  dim <- func_dim[[i]]
-                                 f_basis <- calc_eigenbasis(functional_design_matrix |> 
-                                                   select(any_of(c("id", "ID"))) |> 
-                                                   pull(),
-                                                 functional_design_matrix$time,
-                                                 functional_design_matrix[[name]],
-                                                 dim
+                                 f_basis <- calc_eigenbasis(
+                                   functional_design_matrix |> 
+                                     select(any_of(c("id", "ID"))) |> 
+                                     pull(),
+                                   functional_design_matrix$time,
+                                   functional_design_matrix[[name]],
+                                   dim
                                  )
                                  colnames(f_basis) <- paste0(name, "_", 
                                                              colnames(f_basis))
@@ -479,7 +484,8 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
       } else {
         f_basis_list <- lapply(1:length(trajectory_names),
                                function(i) {
-                                 f_basis <- create_basis(func_dim, 
+                                 dim <- func_dim[[i]]
+                                 f_basis <- create_basis(dim, 
                                                          f_times,
                                                          basis_type)
                                })
@@ -560,6 +566,7 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
   
   n <- nrow(X)
   npred <- ncol(X)
+  nscalar <- ncol(scalar_design_matrix |> select(-any_of(c("id", "ID", "time"))))
 
   
   ###############
@@ -659,11 +666,42 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
   
   ############
   # Beta(t)
+  # print(beta_curr)
   if (num_func_preds > 0) {
-    beta_t <- bind_cols(
-      times = f_times,
-      beta = f_basis_joined %*% beta_curr[(npred - num_func_preds + 1):npred]
-    )
+    # if (length(f_basis_list) > 1) {
+    #   # list of coefficients by trajectory
+    #   beta_jk.split <- split_by_length(beta_curr[(nscalar + 1):length(beta_curr)])
+    #   beta_t <- lapply(1:length(f_basis_list),
+    #          function(i) {
+    #            beta_k <- bind_cols(
+    #              times = f_times,
+    #              beta = f_basis_list[[i]] %*% beta_jk.split[[i]],
+    #              traj = trajectory_names[[i]]
+    #            )
+    #          }
+    #          ) |> 
+    #     bind_rows()
+    #   
+    # } else {
+    #   beta_t <- bind_cols(
+    #     times = f_times,
+    #     beta = f_basis_list[[1]] %*% beta_curr[(npred - func_dim[[1]] + 1):npred],
+    #     traj = trajectory_names[[1]]
+    #   )
+    # }
+    beta_jk.split <- split_by_length(beta_curr[(nscalar + 1):length(beta_curr)],
+                                     func_dim)
+    beta_t <- lapply(1:length(f_basis_list),
+                     function(i) {
+                       beta_k <- bind_cols(
+                         times = f_times,
+                         beta = f_basis_list[[i]] %*% beta_jk.split[[i]],
+                         traj = trajectory_names[[i]]
+                       )
+                     }
+    ) |> 
+      bind_rows()
+    
     # print(beta_t)
   } else {
     beta_t = NA

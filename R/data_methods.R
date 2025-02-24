@@ -95,3 +95,11 @@ bootstrap_resample <- function(working_data) {
        functional_data = functional_data,
        outcome_data = outcome_data)
 }
+
+# Adapted from:
+# https://stackoverflow.com/questions/16357962/r-split-numeric-vector-at-position
+split_by_length <- function(x, pos) {
+  pos <- cumsum(pos)+1
+  stopifnot(max(pos) == length(x) +1)
+  unname(split(x, cumsum(seq_along(x) %in% pos)))
+}
