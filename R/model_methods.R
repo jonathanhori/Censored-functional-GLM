@@ -447,7 +447,7 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
     X <- as.matrix(scalar_design_matrix)
     f_basis = NA
     f_basis_list <- NA
-    f_basis_joined <- NA
+    # f_basis_joined <- NA
     
   } else { # If func_dim >= 1, then functional data needs to be processed
     
@@ -494,42 +494,10 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
       }
     }
     
-    # Calculate functional predictors from bases
-    f_pred_list <- lapply(1:length(f_basis_list),
-                          function(i) {
-                            name <- names(f_basis_list)[[i]]
-                            f_preds <- process_functional_data(
-                              nrow(scalar_design_matrix),
-                              functional_design_matrix$time,
-                              functional_design_matrix[[name]],
-                              f_basis_list[[i]])
-                            colnames(f_preds) <- c("id",
-                                                   paste0(name, "_",
-                                                          colnames(f_preds[2:ncol(f_preds)]))
-                            )
-                            return(f_preds)
-                          }
-    )
-    names(f_pred_list) <- names(f_basis_list)
-    # combine all basis columns across functional predictors
-    f_basis_joined <- do.call(cbind, f_basis_list)
     
-    if (length(f_pred_list) == 1) { # only one trajectory
-      X <- as.matrix(
-        cbind(
-          scalar_design_matrix,
-          f_pred_list[[1]] |> select(-id)
-        )
-      )
-    } else { # multiple trajectories
-      X <- as.matrix(
-        cbind(
-          scalar_design_matrix,
-          reduce(f_pred_list, left_join, by = "id") |> select(-id)
-        )
-      )
-      
-    }
+    X <- assemble_final_design_matrix(f_basis_list, 
+                                      scalar_design_matrix,
+                                      functional_design_matrix)
     
   }
   
@@ -727,7 +695,7 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
     # "nfunc" = func_dim,
     "f_basis" = f_basis_list[[1]], # only here for backward compatability
     "f_basis_list" = f_basis_list,
-    "f_basis_joined" = f_basis_joined,
+    # "f_basis_joined" = f_basis_joined,
     # "Var_inv" = Var_inv,
     "Gamma_beta" = Gamma_beta,
     "I_beta" = I_beta,
@@ -901,27 +869,32 @@ fit_cens_fglm.with_basis.geeglm <- function(scalar_design_matrix = NA,
 predict_fglm <- function(object,
                          newdata_scalar,
                          newdata_functional) {
-  func_basis <- object$f_basis
+  # func_basis <- object$f_basis
+  func_basis_list <- object$f_basis_list
   
-  if (is.null(dim(func_basis))) {
+  if (is.null(dim(func_basis_list[[1]]))) {
     newdata <- newdata_scalar
   } else {
-    f_preds <- process_functional_data(nrow(newdata_scalar),
-                                       newdata_functional$time,
-                                       newdata_functional$value,
-                                       func_basis)
-    newdata <- as.matrix(
-      cbind(
-        newdata_scalar,
-        f_preds |> select(-id)
-      )
-    )
+    newdata <- assemble_final_design_matrix(func_basis_list, 
+                                            newdata_scalar,
+                                            newdata_functional) 
+    # f_preds <- process_functional_data(nrow(newdata_scalar),
+    #                                    newdata_functional$time,
+    #                                    newdata_functional$value,
+    #                                    func_basis)
+    # newdata <- as.matrix(
+    #   cbind(
+    #     newdata_scalar,
+    #     f_preds |> select(-id)
+    #   )
+    # )
   }
   
   
   # print(dim(newdata))
   # print(colnames(newdata))
   # print(length(object$coef))
+  
   
   calc_mu(as.matrix(newdata) %*% as.vector(object$coef))
 }
@@ -1044,7 +1017,7 @@ confint_fglm <- function(object,
   } else if (parm == "theta") { # scalar predictors
     theta_hat <- betahat[1:nscalar]
     Theta_inv <- chol2inv(chol(Theta))
-    Theta_11_inv <- Theta_inv[1:(npred - nfunc), 1:(npred - nfunc)]
+    Theta_11_inv <- Theta_inv[1:nscalar, 1:nscalar]
     
     z_alpha <- qnorm(1 - (1 - level) / 2)
     

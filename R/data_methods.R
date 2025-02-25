@@ -61,6 +61,52 @@ process_functional_data <- function(nsubj, #ids,
   
 }
 
+
+assemble_final_design_matrix <- function(f_basis_list,
+                                         scalar_design_matrix,
+                                         functional_design_matrix) {
+  # accomodates multiple functional trajectories
+  
+  # Calculate functional predictors from bases
+  f_pred_list <- lapply(1:length(f_basis_list),
+                        function(i) {
+                          name <- names(f_basis_list)[[i]]
+                          f_preds <- process_functional_data(
+                            nrow(scalar_design_matrix),
+                            functional_design_matrix$time,
+                            functional_design_matrix[[name]],
+                            f_basis_list[[i]])
+                          colnames(f_preds) <- c("id",
+                                                 paste0(name, "_",
+                                                        colnames(f_preds[2:ncol(f_preds)]))
+                          )
+                          return(f_preds)
+                        }
+  )
+  names(f_pred_list) <- names(f_basis_list)
+  # combine all basis columns across functional predictors
+  # f_basis_joined <- do.call(cbind, f_basis_list)
+  
+  if (length(f_pred_list) == 1) { # only one trajectory
+    X <- as.matrix(
+      cbind(
+        scalar_design_matrix,
+        f_pred_list[[1]] |> select(-any_of(c("id", "ID")))
+      )
+    )
+  } else { # multiple trajectories
+    X <- as.matrix(
+      cbind(
+        scalar_design_matrix,
+        reduce(f_pred_list, left_join, by = "id") |> select(-any_of(c("id", "ID")))
+      )
+    )
+    
+  }
+  
+}
+
+
 process_surv_outcomes <- function(surv_data,
                                   time_cutoff) {
   # surv_data should have cols: eventtime, status, cens_status
