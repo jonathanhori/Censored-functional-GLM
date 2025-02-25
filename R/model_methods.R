@@ -1034,7 +1034,8 @@ confint_fglm <- function(object,
 
 
 se_fglm <- function(object) {
-  sqrt(diag(object$Theta) / nrow(object$fitdata$y))
+  Theta_inv <- chol2inv(chol(object$Theta))
+  sqrt(diag(Theta_inv) / nrow(object$fitdata$y))
 }
 
 
