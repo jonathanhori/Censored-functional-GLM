@@ -61,7 +61,9 @@ set.seed(123)
 ```
 
 
-## Updates
+
+
+## (Old) Updates
 
 **Simulation description under Simulation below. **
 
@@ -739,6 +741,8 @@ sim_data$X
 
 
 ## OLD: Time to event outcomes, No intercept, With censoring
+
+CURRENTLY UNUSED
 
 Simulate 100 datasets of 2000 subjects. Compare alternate scale parameters for the 
 Weibull baseline hazard and exponential censoring distribution. 
@@ -1963,7 +1967,7 @@ interval <- list(
 
 
 
-## Evaluate error as sample size varies
+## CURRENT: Evaluate error as sample size varies
 
 ```{r}
 set.seed(123)
@@ -2093,7 +2097,7 @@ simulate_full_data_with_reps <- function(reps,
 
 Determine scale parameter that results in desired event and censoring rates
 
-```{r}
+```{r, eval = F}
 set.seed(123)
 size = 500
 scale = 0.0055
@@ -2185,7 +2189,7 @@ summary_list
 ```
 
 ```{r}
-summary_labels
+# summary_labels
 summary_labels <- lapply(summary_list, function(x) as.data.frame(x) |>
                            rownames_to_column()) |> 
   bind_rows() |> 
@@ -2476,12 +2480,12 @@ mse_frame_arrange
 
 
 ```{r}
-row_header$label
-header_label_list <- as.list(labels_header$label)
+# row_header$label
+# header_label_list <- as.list(labels_header$label)
 vals = rep(4, length(labels_header$label))
-
+# 
 names(vals) <- labels_header$label
-vals
+# vals
 
 # rows are ordered by predictor
 row_header = c("Intercept" = 4,
@@ -2503,7 +2507,42 @@ mse_table.latex
 cat(mse_table.latex, file = "MSE_sim_2.tex")
 ```
 
+#### Only MSE
 
+```{r}
+mse_frame_arrange |> select(size, contains("mse"))
+
+# vals
+vals = rep(1, length(labels_header$label))
+# 
+names(vals) <- labels_header$label
+# vals
+
+# rows are ordered by predictor
+row_header = c("Intercept" = 4,
+               "Scalar 1" = 4,
+               "Scalar 2" = 4,
+               "Scalar 3" = 4,
+               "Functional 1" = 4,
+               "Functional 2" = 4,
+               "Functional 3" = 4)
+mse_table.latex <- kable(mse_frame_arrange |> 
+                           select(size, contains("mse")) |> 
+                           mutate(across(where(is.numeric), ~round(.x, 3))), 
+      format = "latex",
+      booktabs = TRUE, align = "c"#,
+      # col.names = col_names
+      ) |> 
+  pack_rows(index = row_header) |> 
+  add_header_above(c(" " = 1, vals))
+mse_table.latex
+
+cat(mse_table.latex, file = "MSE_sim_2_onlyMSE.tex")
+```
+
+
+
+#### Unused
 ```{r}
 headers <- c(" " = 1, 
              "size100" = 4, 
@@ -3089,4 +3128,190 @@ mu_frame_grid |>
 ```
 
 <!-- ## Time to event outcomes. No functional data -->
+
+## Example extending to multiple functional
+```{r}
+working_data <- grid_data_bysize[[1]]$data[[1]]
+scalar_design_matrix <- working_data$Z
+functional_design_matrix <- working_data$X
+
+functional_design_matrix <- inner_join(
+  grid_data_bysize[[1]]$data[[1]]$X,
+  grid_data_bysize[[1]]$data[[2]]$X,
+  by = c("ID", "time")
+)
+
+grid_data_bysize[[1]]$data[[2]]$X
+
+trajectory_names <- colnames(functional_design_matrix |> 
+                               select(-any_of(c("id", "ID", "time"))))
+
+# f_basis <- calc_eigenbasis(functional_design_matrix |> 
+#                              select(any_of(c("id", "ID"))) |> 
+#                              pull(),
+#                            functional_design_matrix$time,
+#                            functional_design_matrix$value,
+#                            4
+# )
+
+f_basis_list <- lapply(trajectory_names,
+       function(name) {
+         calc_eigenbasis(functional_design_matrix |> 
+                           select(any_of(c("id", "ID"))) |> 
+                           pull(),
+                         functional_design_matrix$time,
+                         functional_design_matrix[[name]],
+                         4
+         )
+       })
+names(f_basis_list) <- trajectory_names
+bind_cols(f_basis_list) #["value"]
+lapply(f_basis_list, function(x) x) |> bind_cols()
+do.call(cbind, f_basis_list)
+
+f_pred_list <- lapply(1:length(f_basis_list),
+       function(i) {
+         name <- names(f_basis_list)[[i]]
+         f_preds <- process_functional_data(nrow(scalar_design_matrix),
+                                            functional_design_matrix$time,
+                                            functional_design_matrix[[name]],
+                                            f_basis_list[[i]])
+         colnames(f_preds) <- c("id", 
+                                paste0(name, "_", 
+                                       colnames(f_preds[2:ncol(f_preds)]))
+                                )
+         return(f_preds)
+       }
+)
+names(f_pred_list) <- names(f_basis_list)
+f_pred_list[[1]][2:-1]
+
+f_pred_list <- f_pred_list[[1]]
+reduce(f_pred_list, left_join, by = "id")
+
+
+
+```
+
+```{r}
+
+scalar_data <- cbind(
+    intercept = rep(1, nrow(working_data$Z)),
+    working_data$Z |> select(-ID)
+  )
+
+functional_design_matrix <- working_data$X
+
+functional_design_matrix <- inner_join(
+  grid_data_bysize[[1]]$data[[1]]$X,
+  grid_data_bysize[[1]]$data[[2]]$X,
+  by = c("ID", "time")
+)
+
+mod_results.sin <- fit_cens_fglm.with_basis(
+    scalar_design_matrix = scalar_data,
+    functional_design_matrix = functional_design_matrix, #working_data$X,
+    outcome_matrix = working_data$y,
+    use_weights = TRUE,
+    func_dim = c(2, 4), #p0,
+    verbose = FALSE,
+    basis_type = "sin"
+  )
+
+mod_results <- fit_cens_fglm.with_basis(
+    scalar_design_matrix = scalar_data,
+    functional_design_matrix = functional_design_matrix, #working_data$X,
+    outcome_matrix = working_data$y,
+    use_weights = TRUE,
+    func_dim = 3, #c(2, 4), #p0,
+    verbose = FALSE,
+    basis_type = "eigen"
+  )
+
+mod_results.sin$coef
+mod_results$coef
+
+btlist <- mod_results$beta_t |> 
+  group_by(traj) |> 
+  group_split()
+
+names
+
+mod_results$dims
+
+
+
+btlist <- named_group_split(mod_results$beta_t, traj)
+group_keys(btlist)
+
+mod_results$beta_t |> 
+  ggplot() + 
+  geom_line(aes(x = times, y = beta, color = traj))
+
+
+plot(mod_results.sin$beta_t)
+plot(mod_results$beta_t)
+
+mod_results$beta_t
+confint_fglm(mod_results)
+
+beta_t <- mod_results$beta_t
+ci_beta <- confint_fglm(mod_results)
+ci_beta_table <- lapply(1:length(ci_beta),
+       function(i) ci_beta[[i]] |> 
+                              bind_cols() |> 
+                              mutate(traj = names(ci_beta)[[i]],
+                                     times = unique(beta_t$times))
+       ) |> 
+  bind_rows()
+
+ci_beta_table
+beta_t
+
+inner_join(beta_t, ci_beta_table,
+           by = c("times", "traj")) |> 
+  ggplot(aes(x = times)) + 
+  geom_line(aes(y = beta, color = traj)) +
+  geom_line(aes(y = lower, color = traj), linetype = 2) +
+  geom_line(aes(y = upper, color = traj), linetype = 2)
+
+ncol(mod_results$fitdata$X)
+mod_results$fitdata$X[1:5, ]
+
+
+split_matrix_by_length(
+      mod_results$Theta[5+1:10, 5+1:10],
+      mod_results$dims$nfunc)
+
+grid_data_bysize[[1]]$data[[3]]$Z
+
+cbind(
+               intercept = rep(1, nrow(working_data$Z)),
+               grid_data_bysize[[1]]$data[[3]]$Z |> select(-ID)
+             )
+
+predict_fglm(mod_results,
+             cbind(
+               intercept = rep(1, nrow(working_data$Z)),
+               grid_data_bysize[[1]]$data[[3]]$Z |> select(-ID)
+             ),
+             inner_join(
+               grid_data_bysize[[1]]$data[[3]]$X,
+               grid_data_bysize[[1]]$data[[4]]$X,
+               by = c("ID", "time")
+             )
+)
+
+grid_data_bysize[[1]]$data[[3]]$Z
+inner_join(
+               grid_data_bysize[[1]]$data[[3]]$X,
+               grid_data_bysize[[1]]$data[[4]]$X,
+               by = c("ID", "time")
+             )
+```
+
+
+```{r}
+mod_results$fitdata$X
+```
 

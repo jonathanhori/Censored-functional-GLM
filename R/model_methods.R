@@ -443,7 +443,7 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
   # ensure each trajectory has its own truncation param
   stopifnot(length(func_dim) == length(trajectory_names))
   
-  if ((length(func_dim) == 0)) { # functional predictors are precomputed or not needed
+  if ((func_dim[[1]] == 0)) { # functional predictors are precomputed or not needed
     X <- as.matrix(scalar_design_matrix)
     f_basis = NA
     f_basis_list <- NA
