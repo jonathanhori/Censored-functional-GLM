@@ -29,20 +29,28 @@ calc_mu <- function(eta) {
   # exp(eta) / (1 + exp(eta))
 }
 
-calc_gprime <- function(mu) {
-  mu * (1 - mu)
+calc_gprime <- function(mu, eta, link = "logit") {
+  if (link == "logit") {
+    mu * (1 - mu)
+  } else if (link == "loglog") {
+    exp(eta - exp(eta))
+  }
   # exp(eta) / (1 + exp(eta))^2
 }
 
 
 estimate_sigma_sq <- function(mu,
                               outcome_table,
-                              dis = "bernoulli") {
+                              # dis = "bernoulli",
+                              link = "logit") {
   # Use kernel smoothing to estimate the variance function.
   # epsilon_sq <- (outcome_table$status - mu) ^ 2
   
-  if (dis == "bernoulli") {
+  if (link == "logit") {
+  # if (dis == "bernoulli") {
     sigma_sq <- mu * (1 - mu)
+  } else if (link == "cloglog") {
+    sigma_sq <- ((1 - mu) / mu) * log(1 - mu)^2
   }
   
   sigma_sq <- ifelse(sigma_sq == 0, sigma_sq + 0.0001, sigma_sq)
@@ -270,7 +278,8 @@ fit_cens_fglm <- function(design_matrix,
     # Update sigma_sq (possibly using kernel smoothing)
     sigma_sq_curr <- estimate_sigma_sq(mu_curr,
                                        y,
-                                       "bernoulli") 
+                                       # "bernoulli",
+                                       link) 
     
     # Update V, D
     D_curr <- calc_D(X, gprime_curr, sigma_sq_curr, weights, simplify_expression)
@@ -409,6 +418,7 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
                                      use_weights = TRUE,
                                      func_dim = 0,
                                      dis = "bernoulli",
+                                     link = "logit",
                                      basis_type = "eigen",
                                      calc_covar = TRUE,
                                      f_basis = NA,
@@ -520,16 +530,16 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
                                    # y[, "cens_status"],
                                    y[, "weight_numerator"],
                                    y[, "min_time"])
-    weights <- weight_obj$weights #[, 1]
+    ipc_weights <- weight_obj$weights #[, 1]
     ghat_t <- weight_obj$ghat_t
   } else {
-    weights <- rep(1, nrow(y))
-    ghat_t <- weights
+    ipc_weights <- rep(1, nrow(y))
+    ghat_t <- ipc_weights
   }
   
   if (verbose) {
     print("weights")
-    print(summary(weights))
+    print(summary(ipc_weights))
   }
   
   n <- nrow(X)
@@ -551,10 +561,21 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
   obj <- function(beta) {
     eta <- calc_eta(beta, X)
     mu <- calc_mu(eta)
-    loglik <- sum(weights * ( y[, "status"] * log(mu) + 
-                                (1 -  y[, "status"]) * log(1 - mu)))
-    Dloglik <- t(X) %*% (( y[, "status"] - mu) * weights)
-    D2loglik <- t(X) %*% Diagonal(x = weights * mu * (1 - mu)) %*% X
+    gprime <- calc_gprime(mu, eta, link)
+    sigma_sq <- estimate_sigma_sq(mu,
+                                  y,
+                                  link)
+    # fisher_weights <- ipc_weights * gprime ^ 2 / sigma_sq
+    
+    # loglik <- sum(ipc_weights * ( y[, "status"] * log(mu) + 
+    #                             (1 -  y[, "status"]) * log(1 - mu)))
+    # Dloglik <- t(X) %*% (( y[, "status"] - mu) * ipc_weights)
+    # D2loglik <- t(X) %*% Diagonal(x = ipc_weights * mu * (1 - mu)) %*% X
+    
+    loglik <- sum(ipc_weights * ( y[, "status"] * log(mu) + 
+                                    (1 -  y[, "status"]) * log(1 - mu)))
+    Dloglik <- t(X) %*% Diagonal(x = ipc_weights * gprime / sigma_sq) %*% (y[, "status"] - mu)
+    D2loglik <- t(X) %*% Diagonal(x = ipc_weights * gprime ^ 2 / sigma_sq) %*% X
     
     structure(-loglik, gradient = -Dloglik, hessian = D2loglik)
   }
@@ -566,10 +587,11 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
   
   eta_curr <- calc_eta(beta_curr, X)
   mu_curr <- calc_mu(eta_curr) 
-  gprime_curr <- calc_gprime(mu_curr)
+  gprime_curr <- calc_gprime(mu_curr, eta_curr, link)
   sigma_sq_curr <- estimate_sigma_sq(mu_curr,
                                      y,
-                                     "bernoulli") 
+                                     # "bernoulli",
+                                     link) 
   # sigma_sq_curr <- mu_curr * (1 - mu_curr)
   InvHessian <- -opt$iH
   # Theta <- solve(-opt$iH) #fit$geese$vbeta
@@ -586,7 +608,7 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
       # Calc inv(X'WX)
       Var_est <- chol2inv(chol(
         t(X) %*% 
-          Diagonal(x = weights * gprime_curr ^ 2 / sigma_sq_curr) %*% 
+          Diagonal(x = ipc_weights * gprime_curr ^ 2 / sigma_sq_curr) %*% 
           X
       ))
     },
@@ -598,7 +620,7 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
     )
     tryCatch({
       # Calculate covariance matrix Theta
-      I_beta <- calc_I_beta(X, gprime_curr, sigma_sq_curr, weights)
+      I_beta <- calc_I_beta(X, gprime_curr, sigma_sq_curr, ipc_weights)
       # I_beta_inv <- chol2inv(chol(I_beta))
     },
     error = function(e) {
@@ -608,7 +630,7 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
     }
     )
     tryCatch({
-      Gamma_beta <- calc_Gamma_beta(X, gprime_curr, sigma_sq_curr, weights)
+      Gamma_beta <- calc_Gamma_beta(X, gprime_curr, sigma_sq_curr, ipc_weights)
       Gamma_beta_inv <- chol2inv(chol(Gamma_beta))
     },
     error = function(e) {
@@ -678,7 +700,7 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
   ############
   # AIC
   aic <- n * log(sum(((y[, "status"] - mu_curr) / 
-                        sqrt(sigma_sq_curr)) ^ 2 * weights) / n) + 
+                        sqrt(sigma_sq_curr)) ^ 2 * ipc_weights) / n) + 
     2 * npred
   
   ############
@@ -690,7 +712,7 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
     "Theta" = as.matrix(Theta),
     "Var_est" = as.matrix(Var_est),
     "InvHessian" = as.matrix(InvHessian),
-    "weights" = weights,
+    "weights" = ipc_weights,
     "ghat_t" = ghat_t,
     # "nfunc" = func_dim,
     "f_basis" = f_basis_list[[1]], # only here for backward compatability
@@ -710,7 +732,8 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
       "nfunc" = func_dim,
       "nscalar" = nscalar
     ),
-    "fpca_obj" = fpca_obj
+    "fpca_obj" = fpca_obj,
+    "link" = link
   )
 }
 
@@ -937,6 +960,7 @@ confint_fglm <- function(object,
   
   X <- object$fitdata$X
   betahat <- object$coef
+  link <- object$link
   
   
   nfunc <- object$dims$nfunc #ncol(func_basis)
@@ -954,8 +978,10 @@ confint_fglm <- function(object,
   decomp <- eigen(Theta, symmetric = TRUE)
   
   if (parm == "mu") {
-    muhat <- predict_fglm(object, X)
-    gprime <- calc_gprime(muhat)
+    muhat <- object$mu #predict_fglm(object, X)
+    # calc_eta()
+    eta <- calc_eta(betahat, X)
+    gprime <- calc_gprime(muhat, eta, link)
     
     epsilon_star_squared <- (X %*% decomp$vectors) ^ 2
     summand <- epsilon_star_squared %*% diag(1 /decomp$values)
