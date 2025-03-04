@@ -24,15 +24,20 @@ calc_eta <- function(beta, data) {
   data %*% beta
 }
 
-calc_mu <- function(eta) {
-  1 / (1 + exp(-eta))
+calc_mu <- function(eta, link = "logit") {
+  if (link == "logit") {
+    1 / (1 + exp(-eta))
+  } else if (link == "cloglog") {
+    1 - exp(-exp(eta))
+  }
+  
   # exp(eta) / (1 + exp(eta))
 }
 
 calc_gprime <- function(mu, eta, link = "logit") {
   if (link == "logit") {
     mu * (1 - mu)
-  } else if (link == "loglog") {
+  } else if (link == "cloglog") {
     exp(eta - exp(eta))
   }
   # exp(eta) / (1 + exp(eta))^2
@@ -195,7 +200,7 @@ calc_eigenbasis <- function(ids, times, values, trunc_dim) {
   return(f_basis)
 }
 
-################################################################################
+###############################################################################
 fit_cens_fglm <- function(design_matrix,
                           outcome_matrix,
                           max_iter = 10000,
@@ -204,25 +209,25 @@ fit_cens_fglm <- function(design_matrix,
                           weights = TRUE,
                           dis = "bernoulli",
                           verbose = FALSE) {
-  
+
   if (dis == "bernoulli") {
     simplify_expression = TRUE
   } else {
     simplify_expression = FALSE
   }
-  
+
   X <- as.matrix(design_matrix)
-  y <- as.matrix(outcome_matrix) 
+  y <- as.matrix(outcome_matrix)
   # y needs "status", "eventtime", "cens_status", "min_time" cols
-  
-  
+
+
   if (weights) {
-    # Estimate KM 
+    # Estimate KM
     missing_rows <- is.na(y[, "eventtime"])
     X <- X[!missing_rows, ]
     y <- y[!missing_rows, ]
-    
-    km_est <- prodlim(Hist(eventtime, cens_status) ~ 1, 
+
+    km_est <- prodlim(Hist(eventtime, cens_status) ~ 1,
                       data = as.data.frame(y))
     weight_obj <- calc_ipc_weights(km_est,
                                    y[, "cens_status"],
@@ -233,15 +238,15 @@ fit_cens_fglm <- function(design_matrix,
     weights <- rep(1, nrow(y))
     ghat_t <- weights
   }
-  
+
   if (verbose) {
     print("weights")
     print(summary(weights))
   }
-  
+
   n <- nrow(X)
   L <- ncol(X)
-  
+
   # initialize values at starting iteration
   beta_0 <- chol2inv(chol((t(X) %*% X))) %*% t(X) %*% y[, "status"]
   sigma_sq_0 <- rep(1, n)
@@ -249,7 +254,7 @@ fit_cens_fglm <- function(design_matrix,
   mu_0 <- calc_mu(eta_0)
   gprime_0 <- calc_gprime(mu_0)
   D_0 <- calc_D(X, gprime_0, sigma_sq_0, weights, simplify_expression)
-  
+
   # Values to update during each iteration
   beta_curr <- beta_0
   sigma_sq_curr <- sigma_sq_0
@@ -259,43 +264,43 @@ fit_cens_fglm <- function(design_matrix,
   D_curr <- D_0
   Var_est <- matrix(nrow = L, ncol = L)
   Var_inv <- matrix(nrow = L, ncol = L)
-  
+
   diff <- rep(1, L)
   it <- 0
   while (any(diff > tol) && it <= max_iter) {
     # check eta distribution
     it <- it + 1
     # print(it)
-    
-    
+
+
     # Update mean and linear predictor
     eta_curr <- calc_eta(beta_curr, X)
     # print(summary(as.vector(eta_curr)))
     # eta_curr <- pmin(pmax(eta_curr, -50), 50)
-    mu_curr <- calc_mu(eta_curr)  
+    mu_curr <- calc_mu(eta_curr)
     gprime_curr <- calc_gprime(mu_curr)
-    
+
     # Update sigma_sq (possibly using kernel smoothing)
     sigma_sq_curr <- estimate_sigma_sq(mu_curr,
                                        y,
                                        # "bernoulli",
-                                       link) 
-    
+                                       "logit")
+
     # Update V, D
     D_curr <- calc_D(X, gprime_curr, sigma_sq_curr, weights, simplify_expression)
-    
+
     # # Calculate covariance matrix Theta
     # I_beta <- calc_I_beta(X, gprime_curr, sigma_sq_curr, weights)
     # I_beta_inv <- chol2inv(chol(I_beta))
     # Gamma_beta <- calc_Gamma_beta(X, gprime_curr, sigma_sq_curr, weights)
     # Gamma_beta_inv <- chol2inv(chol(Gamma_beta))
-    # 
+    #
     # Theta <- I_beta %*% Gamma_beta_inv %*% I_beta
     # Theta_inv <- chol2inv(chol(Theta))
-    
+
     # print(Theta_inv)
-    
-    
+
+
     if (verbose) {
       print(it)
       print("beta")
@@ -304,22 +309,22 @@ fit_cens_fglm <- function(design_matrix,
       print(summary(as.vector(mu_curr)))
       print('gprime')
       print(summary(as.vector(gprime_curr)))
-      
-      
+
+
       # print(gprime_curr[1:5, ])
       # print(sigma_sq_curr[1:5, ])
       # print(weights[1:5])
-      
+
       # print(
       #   bind_cols(
       #   mu = as.vector(mu_curr),
       #   status = y[, "status"]
-      # ) |> 
+      # ) |>
       #   ggplot() +
       #   geom_point(aes(x = mu, y = status))
       # )
     }
-    
+
     ###########
     # wts <- as.vector(weights * gprime_curr ^ 2 / sigma_sq_curr)
     if (simplify_expression) {
@@ -330,13 +335,13 @@ fit_cens_fglm <- function(design_matrix,
     # wts <- as.vector(weights * gprime_curr) # ^ 2 / sigma_sq_curr) # simplifies
     # print(summary(as.vector(sigma_sq_curr)))
     # print(summary(wts))
-    
+
     W <- Diagonal(x = wts)
     # print(W)
     Var_inv <- t(X) %*% W %*% X
     # print(Var_inv)
     Var_est <- chol2inv(chol(Var_inv))
-    
+
     # Update beta
     ###########
     # Approach 1
@@ -349,14 +354,14 @@ fit_cens_fglm <- function(design_matrix,
       t(D_curr) %*% Diagonal(x = as.vector(1 / sqrt(sigma_sq_curr))) %*%
       (y[, "status"] - mu_curr)
     beta <- beta_curr + step * beta_diff
-    
+
     ############
     # Approach 2
     # wts_inv <- 1 / wts
     # wts_inv[is.infinite(wts_inv)] <- 0
     # z_curr <- eta_curr + step * (y[, "status"] - mu_curr) * wts_inv
     # beta <- Var_inv %*% t(X) %*% W %*% z_curr
-    
+
     ############
     # Difference
     diff <- abs(beta - beta_curr) / beta
@@ -364,9 +369,9 @@ fit_cens_fglm <- function(design_matrix,
     beta_curr <- beta
     # print(beta_curr)
   }
-  
+
   rownames(beta_curr) <- colnames(X)
-  
+
   #############
   # If Theta is not used in updates of beta, calculate only once
   # Calculate covariance matrix Theta
@@ -374,16 +379,16 @@ fit_cens_fglm <- function(design_matrix,
   I_beta_inv <- chol2inv(chol(I_beta))
   Gamma_beta <- calc_Gamma_beta(X, gprime_curr, sigma_sq_curr, weights)
   Gamma_beta_inv <- chol2inv(chol(Gamma_beta))
-  
+
   Theta <- I_beta %*% Gamma_beta_inv %*% I_beta
   Theta_inv <- chol2inv(chol(Theta))
-  
+
   ############
   # AIC
-  aic <- n * log(sum(((y[, "status"] - mu_curr) / 
-                        sqrt(sigma_sq_curr)) ^ 2 * weights)) + 
+  aic <- n * log(sum(((y[, "status"] - mu_curr) /
+                        sqrt(sigma_sq_curr)) ^ 2 * weights)) +
     2 * L
-  
+
   ############
   results <- list(
     "coef" = as.matrix(beta_curr),
@@ -409,8 +414,8 @@ fit_cens_fglm <- function(design_matrix,
 ################################################################################
 # Updated implementation where creation of functional basis given dimension is 
 # done within the function
-fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA, 
-                                     functional_design_matrix = NA,
+fit_cens_fglm.with_basis <- function(scalar_design_matrix, 
+                                     functional_design_obj,
                                      outcome_matrix,
                                      max_iter = 10000,
                                      tol = 1e-8,
@@ -439,25 +444,41 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
     simplify_expression = FALSE
   }
   
+  # Accept either a matrix (useful if one or multiple trajectories on same time grid)
+  #   or list of matrices (useful if trajectory grids do not align)
+  # Also determine trajectory names and time grid
+  if (is.matrix(functional_design_obj) | is_tibble(functional_design_obj)) {
+    functional_design_list <- functional_design_obj |> 
+      pivot_longer(cols = -any_of("id", "ID", "time"), 
+                   names_to = "series", values_to = "value") |> 
+      named_group_split(series)
+    
+    trajectory_names <- colnames(functional_design_matrix |> 
+                                   select(-any_of(c("id", "ID", "time"))))
+    f_time_list <- lapply(trajectory_names, function(x) functional_design_matrix$time)
+  } else if (is.list(functional_design_obj)) {
+    functional_design_list <- functional_design_obj
+    
+    trajectory_names <- names(functional_design_list)
+    f_time_list <- lapply(trajectory_names, function(x) functional_design_list[[x]]$time)
+  }
   
-  trajectory_names <- colnames(functional_design_matrix |> 
-                                 select(-any_of(c("id", "ID", "time"))))
-  
+   
   if (length(func_dim) == 1) { # only 1 int is provided, all trajectories trunctated at the same p
     func_dim <- rep(func_dim, length(trajectory_names))
-  } else {
-    func_dim <- func_dim
-  }
+  } 
+  # else {
+  #   func_dim <- func_dim
+  # }
   num_func_preds <- sum(func_dim)
   
   # ensure each trajectory has its own truncation param
   stopifnot(length(func_dim) == length(trajectory_names))
   
-  if ((func_dim[[1]] == 0)) { # functional predictors are precomputed or not needed
+  if (num_func_preds == 0) { # functional predictors are precomputed or not needed
     X <- as.matrix(scalar_design_matrix)
     f_basis = NA
     f_basis_list <- NA
-    # f_basis_joined <- NA
     
   } else { # If func_dim >= 1, then functional data needs to be processed
     
@@ -472,12 +493,13 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
                                function(i) {
                                  name <- trajectory_names[[i]]
                                  dim <- func_dim[[i]]
+                                 series <- functional_design_list[[i]]
                                  f_basis <- calc_eigenbasis(
-                                   functional_design_matrix |> 
+                                   series |> 
                                      select(any_of(c("id", "ID"))) |> 
                                      pull(),
-                                   functional_design_matrix$time,
-                                   functional_design_matrix[[name]],
+                                   series$time,
+                                   series[[name]],
                                    dim
                                  )
                                  colnames(f_basis) <- paste0(name, "_", 
@@ -560,22 +582,25 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
   # Use external package
   obj <- function(beta) {
     eta <- calc_eta(beta, X)
-    mu <- calc_mu(eta)
+    mu <- calc_mu(eta, link)
     gprime <- calc_gprime(mu, eta, link)
     sigma_sq <- estimate_sigma_sq(mu,
                                   y,
                                   link)
     # fisher_weights <- ipc_weights * gprime ^ 2 / sigma_sq
     
-    # loglik <- sum(ipc_weights * ( y[, "status"] * log(mu) + 
-    #                             (1 -  y[, "status"]) * log(1 - mu)))
-    # Dloglik <- t(X) %*% (( y[, "status"] - mu) * ipc_weights)
-    # D2loglik <- t(X) %*% Diagonal(x = ipc_weights * mu * (1 - mu)) %*% X
-    
-    loglik <- sum(ipc_weights * ( y[, "status"] * log(mu) + 
-                                    (1 -  y[, "status"]) * log(1 - mu)))
-    Dloglik <- t(X) %*% Diagonal(x = ipc_weights * gprime / sigma_sq) %*% (y[, "status"] - mu)
-    D2loglik <- t(X) %*% Diagonal(x = ipc_weights * gprime ^ 2 / sigma_sq) %*% X
+    if (link == "logit") {
+      # previously used
+      loglik <- sum(ipc_weights * ( y[, "status"] * log(mu) +
+                                      (1 -  y[, "status"]) * log(1 - mu)))
+      Dloglik <- t(X) %*% (( y[, "status"] - mu) * ipc_weights)
+      D2loglik <- t(X) %*% Diagonal(x = ipc_weights * mu * (1 - mu)) %*% X
+    } else {
+      loglik <- sum(ipc_weights * ( y[, "status"] * log(mu) + 
+                                      (1 -  y[, "status"]) * log(1 - mu)))
+      Dloglik <- t(X) %*% Diagonal(x = ipc_weights * gprime / sigma_sq) %*% (y[, "status"] - mu)
+      D2loglik <- t(X) %*% Diagonal(x = ipc_weights * gprime ^ 2 / sigma_sq) %*% X
+    }
     
     structure(-loglik, gradient = -Dloglik, hessian = D2loglik)
   }
@@ -586,7 +611,7 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
   rownames(beta_curr) <- colnames(X)
   
   eta_curr <- calc_eta(beta_curr, X)
-  mu_curr <- calc_mu(eta_curr) 
+  mu_curr <- calc_mu(eta_curr, link) 
   gprime_curr <- calc_gprime(mu_curr, eta_curr, link)
   sigma_sq_curr <- estimate_sigma_sq(mu_curr,
                                      y,
@@ -919,7 +944,7 @@ predict_fglm <- function(object,
   # print(length(object$coef))
   
   
-  calc_mu(as.matrix(newdata) %*% as.vector(object$coef))
+  calc_mu(as.matrix(newdata) %*% as.vector(object$coef), object$link)
 }
 
 
