@@ -14,8 +14,13 @@ calc_ipc_weights <- function(cens_dist_estimator,
   )
 }
 
-cumu_baseline <- function(t, scale, shape) {
-  scale * t ^ shape
+# cumu_baseline <- function(t, scale, shape) {
+#   scale * t ^ shape
+# }
+
+# coresponding to the intercept term, should change from propositional odds setting to fine-gray setting
+cumu_baseline <- function(my_pi, t, scale, shape) {
+  my_pi * (1 - exp(-scale * t ^ shape))
 }
 
 
