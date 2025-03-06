@@ -17,7 +17,7 @@
 #   )
 # }
 
-# T_i for Cause 1
+# T_i for Cause 1, releted to https://arxiv.org/pdf/1905.07438 page 16
 po_time_type1 <- function(eta1, my_pi, shape, scale) {
   u1 <- runif(length(eta1))
   t1 <- (-(1/scale)*log(1 - (1 - (1 - u1 * (1 - (1 - my_pi)^exp(eta1)))^(1 / exp(eta1))) / my_pi))^(1/shape)
