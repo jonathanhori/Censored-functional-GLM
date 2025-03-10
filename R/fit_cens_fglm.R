@@ -1,7 +1,7 @@
 ################################################################################
 # Updated implementation where creation of functional basis given dimension is 
 # done within the function
-fit_cens_fglm.with_basis <- function(scalar_design_matrix, 
+fit_cens_fglm.with_basis.single <- function(scalar_design_matrix, 
                                      functional_design_obj,
                                      outcome_matrix,
                                      max_iter = 10000,
@@ -36,6 +36,8 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix,
   #
   # Accept either a matrix (useful if one or multiple trajectories on same time grid)
   #   or list of matrices (useful if trajectory grids do not align)
+  # If only one trajectory is considered, pass as named list with one element. 
+  # For example, if EGV is considered, pass as list(egv = df |> rename(value = COL_NAME))
   # Also determine trajectory names and time grid
   if (is.matrix(functional_design_obj) | is_tibble(functional_design_obj)) {
     functional_design_list <- functional_design_obj |> 
@@ -328,6 +330,8 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix,
   )
 }
 
+
+################################################################################
 # compare to your above code, the differences are: 1. y[,"status"] -> y[,""fstate_modified"]; 2. AIC
 fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA, 
                                      functional_design_matrix = NA,
@@ -338,6 +342,7 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
                                      use_weights = TRUE,
                                      func_dim = 0,
                                      dis = "bernoulli",
+                                     link = "logit",
                                      basis_type = "eigen",
                                      calc_covar = TRUE,
                                      f_basis = NA,
@@ -491,11 +496,13 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
   # }
   obj_loglog <- function(beta) {     
     eta <- calc_eta(beta, X)
-    mu <- 1 - exp(-exp(eta))
-    gprime <- calc_gprime(eta, mu)
+    mu <- calc_mu(eta, link)
+    # mu <- 1 - exp(-exp(eta))
+    gprime <- calc_gprime(eta, mu, link)
     sigma_sq <- estimate_sigma_sq(mu,
                                   y,
-                                  "bernoulli")
+                                  link)
+                                  # "bernoulli")
     loglik <- sum(weights * ( y[, "fstate_modified"] * log(mu) + 
                                     (1 -  y[, "fstate_modified"]) * log(1 - mu)))
     Dloglik <- t(X) %*% Diagonal(x = weights * gprime / sigma_sq) %*% (y[, "fstate_modified"] - mu)
@@ -516,11 +523,12 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
   rownames(beta_curr) <- colnames(X)
   
   eta_curr <- calc_eta(beta_curr, X)
-  mu_curr <- calc_mu(eta_curr) 
-  gprime_curr <- calc_gprime(eta_curr, mu_curr)
+  mu_curr <- calc_mu(eta_curr, link) 
+  gprime_curr <- calc_gprime(eta_curr, mu_curr, link)
   sigma_sq_curr <- estimate_sigma_sq(mu_curr,
                                      y,
-                                     "bernoulli") 
+                                     link)
+                                     # "bernoulli") 
   # sigma_sq_curr <- mu_curr * (1 - mu_curr)
   InvHessian <- -opt$iH
   # Theta <- solve(-opt$iH) #fit$geese$vbeta
@@ -661,7 +669,8 @@ fit_cens_fglm.with_basis <- function(scalar_design_matrix = NA,
       "nfunc" = func_dim,
       "nscalar" = nscalar
     ),
-    "fpca_obj" = fpca_obj
+    "fpca_obj" = fpca_obj,
+    "link" = link
   )
 }
 
