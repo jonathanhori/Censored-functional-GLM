@@ -77,6 +77,13 @@ assemble_final_design_matrix <- function(f_basis_list,
                           series <- functional_design_list[[i]]
                           # print(series)
                           
+                          # rename a column `value` if the `name` is not in the trajectory table
+                          if (!(name %in% names(series))) {
+                            series <- series |> 
+                              rename(!!sym := value)
+                          }
+                          
+                          
                           f_preds <- process_functional_data(
                             nrow(scalar_design_matrix),
                             series$time,
