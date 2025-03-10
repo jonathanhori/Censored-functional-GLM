@@ -56,12 +56,14 @@ estimate_sigma_sq <- function(mu,
   # Use kernel smoothing to estimate the variance function.
   # epsilon_sq <- (outcome_table$status - mu) ^ 2
   
-  if (link == "logit") {
-  # if (dis == "bernoulli") {
-    sigma_sq <- mu * (1 - mu)
-  } else if (link == "cloglog") {
-    sigma_sq <- ((1 - mu) / mu) * log(1 - mu)^2
-  }
+  # if (link == "logit") {
+  # # if (dis == "bernoulli") {
+  #   sigma_sq <- mu * (1 - mu)
+  # } else if (link == "cloglog") {
+  #   sigma_sq <- ((1 - mu) / mu) * log(1 - mu)^2
+  # }
+  
+  sigma_sq <- mu * (1 - mu)
   
   sigma_sq <- ifelse(sigma_sq == 0, sigma_sq + 0.0001, sigma_sq)
   return(sigma_sq)
