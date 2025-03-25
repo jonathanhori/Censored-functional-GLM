@@ -102,7 +102,7 @@ confint_fglm <- function(object,
           rep("value_2", 21))
       )
     } else {
-      # 将beta_t_hat按分组拆分
+      # group beta_t_hat
       beta_t_hat_list <- named_group_split(
         beta_t_hat, 
         c(rep("value", 21), 
