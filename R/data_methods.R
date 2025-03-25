@@ -27,7 +27,6 @@ process_functional_data <- function(nsubj, #ids,
                                     basis) {
   # nsubj = 
   ids = rep(1:nsubj, each = nrow(basis))
-  
   data_wide <- bind_cols(id = ids,
                          time_scaled = fdata_time,
                          values = fdata_vals) %>% 
@@ -65,29 +64,17 @@ process_functional_data <- function(nsubj, #ids,
 
 assemble_final_design_matrix <- function(f_basis_list,
                                          scalar_design_matrix,
-                                         functional_design_list) {
-                                         # functional_design_matrix) {
+                                         functional_design_matrix) {
   # accomodates multiple functional trajectories
-
+  
   # Calculate functional predictors from bases
   f_pred_list <- lapply(1:length(f_basis_list),
                         function(i) {
                           name <- names(f_basis_list)[[i]]
-                          # print(name)
-                          series <- functional_design_list[[i]]
-                          # print(series)
-                          
-                          # rename a column `value` if the `name` is not in the trajectory table
-                          if (!(name %in% names(series))) {
-                            series <- series |> 
-                              rename(!!sym := value)
-                          }
-                          
-                          
                           f_preds <- process_functional_data(
                             nrow(scalar_design_matrix),
-                            series$time,
-                            series[[name]],
+                            functional_design_matrix$time,
+                            functional_design_matrix[[name]],
                             f_basis_list[[i]])
                           colnames(f_preds) <- c("id",
                                                  paste0(name, "_",

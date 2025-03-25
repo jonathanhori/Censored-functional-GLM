@@ -1,98 +1,23 @@
 
 
 
-# po_time <- function(eta, shape, scale) {
-#   # simulating times from proportional odds model with weibull baseline hazard
-#   n <- length(eta)
-#   u <- runif(n)
-#   q <- (1 - u) / u
-#   t <- (q / scale * exp(-eta)) ^ (1 / shape)
-#   # (- log(u) / (scale * exp(eta))) ^ (1 / shape)
-#   # return(t)
-#   return(
-#     list(
-#       time = t,
-#       u = u
-#     )
-#   )
-# }
-
-# T_i for Cause 1, releted to https://arxiv.org/pdf/1905.07438 page 16
-po_time_type1 <- function(eta1, my_pi, shape, scale) {
-  u1 <- runif(length(eta1))
-  t1 <- (-(1/scale)*log(1 - (1 - (1 - u1 * (1 - (1 - my_pi)^exp(eta1)))^(1 / exp(eta1))) / my_pi))^(1/shape)
-  return (t1)
-}
-# T_i for Cause 2
-po_time_type2 <- function(eta2, shape) {
-  t2 <- rweibull(length(eta2), shape, scale = exp(-eta2))
-  return (t2)
+po_time <- function(eta, shape, scale) {
+  # simulating times from proportional odds model with weibull baseline hazard
+  n <- length(eta)
+  u <- runif(n)
+  q <- (1 - u) / u
+  t <- (q / scale * exp(-eta)) ^ (1 / shape)
+  # (- log(u) / (scale * exp(eta))) ^ (1 / shape)
+  # return(t)
+  return(
+    list(
+      time = t,
+      u = u
+    )
+  )
 }
 
-# sim_surv_outcomes <- function(betas_real, data, 
-#                               shape = 1.5, 
-#                               scale = 1, 
-#                               # cens_scale_diff = 1,
-#                               cens_exp_rate = 0.1,
-#                               time_cutoff = Inf, # defines y
-#                               time_max = Inf,
-#                               cens_method = "random") {
-#   eta <- as.matrix(data) %*% betas_real
-#   n <- length(eta)
-  
-#   time_sim <- po_time(eta, shape, scale)
-#   times_actual <- time_sim$time[, 1]
-#   unif_var <- time_sim$u
-  
-#   if (cens_method == "none") {
-#     # print("No censoring applied, time_obs = times_actual")
-#     time_cens <- rep(time_cutoff, n)
-#     time_obs <- times_actual
-
-#     status <- as.numeric(times_actual <= time_cutoff)
-#     cens_status <- as.numeric(time_max <= times_actual)
-
-#   } else if (cens_method == "random") {
-#     # C_i from exponential distribution
-#     time_cens <- rexp(n, rate = cens_exp_rate)
-#     time_obs <- pmin(times_actual, time_cens) # T_i tilde
-    
-#     # T_i <= C_i
-#     outcome_observed <- as.numeric(times_actual <= time_cens) # Delta_i
-    
-#     # observe status: Delta_i * (T_i tilde <= t0 <==> delta_i)
-#     status <- as.numeric(time_obs <= time_cutoff &
-#                          outcome_observed == 1)
-    
-#     cens_status <-  1 - status
-#     # cens_status <- 1 - outcome_observed # 1 - Delta_i
-
-#   } 
-#   # else if (cens_method == "fixed") {
-#   #   time_cens <- rep(time_cutoff, n)
-#   #   time_obs <- pmin(times_actual, time_cens)
-#   #   
-#   #   status <- as.numeric(times_actual <= time_cutoff)
-#   #   cens_status <- as.numeric(time_max <= times_actual)
-#   #   
-#   # } else {
-#   #   print("Censoring not supported")
-#   # }
-  
-#   bind_cols(id = 1:n,
-#             eventtime = time_obs,
-#             unif_var = unif_var,
-#             realtime = times_actual,
-#             # censtime = time_cens,
-#             status = status,
-#             # old_cens_status = old_cens_status,
-#             cens_status = cens_status#,
-#             # outcome_observed = outcome_observed,
-#             # weight_numerator = weight_numerator
-#             )
-# }
-
-sim_surv_outcomes <- function(my_pi = 0.5, beta1, beta2, data, 
+sim_surv_outcomes <- function(betas_real, data, 
                               shape = 1.5, 
                               scale = 1, 
                               # cens_scale_diff = 1,
@@ -100,30 +25,24 @@ sim_surv_outcomes <- function(my_pi = 0.5, beta1, beta2, data,
                               time_cutoff = Inf, # defines y
                               time_max = Inf,
                               cens_method = "random") {
-  Z <- as.matrix(data)
-  event_type <- 1 + rbinom(nrow(Z), 1, prob = (1 - my_pi)^exp(Z %*% beta1))
-  eta1 <- Z[event_type == 1, ] %*% beta1 #linear predictor for cause on interest
-  eta2 <- Z[event_type == 2, ] %*% beta2 #linear predictor for competing risk
+  eta <- as.matrix(data) %*% betas_real
+  n <- length(eta)
   
-  time_sim_type1 <- po_time_type1(eta1, my_pi, shape, scale)
-  time_sim_type2 <- po_time_type2(eta2, shape)
-  times_actual <- numeric(nrow(Z))
-  times_actual[event_type == 1] <- time_sim_type1
-  times_actual[event_type == 2] <- time_sim_type2
+  time_sim <- po_time(eta, shape, scale)
+  times_actual <- time_sim$time[, 1]
+  unif_var <- time_sim$u
   
   if (cens_method == "none") {
     # print("No censoring applied, time_obs = times_actual")
-    time_cens <- rep(time_cutoff, nrow(Z))
+    time_cens <- rep(time_cutoff, n)
     time_obs <- times_actual
-    
+
     status <- as.numeric(times_actual <= time_cutoff)
     cens_status <- as.numeric(time_max <= times_actual)
-    
-    fstatus <- status * event_type # 1 if cause 1, 2 if cause 2, 0 censored
-    
+
   } else if (cens_method == "random") {
     # C_i from exponential distribution
-    time_cens <- rexp(nrow(Z), rate = cens_exp_rate)
+    time_cens <- rexp(n, rate = cens_exp_rate)
     time_obs <- pmin(times_actual, time_cens) # T_i tilde
     
     # T_i <= C_i
@@ -131,13 +50,11 @@ sim_surv_outcomes <- function(my_pi = 0.5, beta1, beta2, data,
     
     # observe status: Delta_i * (T_i tilde <= t0 <==> delta_i)
     status <- as.numeric(time_obs <= time_cutoff &
-                           outcome_observed == 1)
+                         outcome_observed == 1)
     
     cens_status <-  1 - status
-    
-    fstatus <- status * event_type # 1 if cause 1, 2 if cause 2
     # cens_status <- 1 - outcome_observed # 1 - Delta_i
-    
+
   } 
   # else if (cens_method == "fixed") {
   #   time_cens <- rep(time_cutoff, n)
@@ -150,18 +67,17 @@ sim_surv_outcomes <- function(my_pi = 0.5, beta1, beta2, data,
   #   print("Censoring not supported")
   # }
   
-  bind_cols(id = 1:nrow(Z),
+  bind_cols(id = 1:n,
             eventtime = time_obs,
+            unif_var = unif_var,
             realtime = times_actual,
             # censtime = time_cens,
             status = status,
-            fstatus = fstatus, 
-            # by cause 1 or cause 2
             # old_cens_status = old_cens_status,
             cens_status = cens_status#,
             # outcome_observed = outcome_observed,
             # weight_numerator = weight_numerator
-  )
+            )
 }
 
 
