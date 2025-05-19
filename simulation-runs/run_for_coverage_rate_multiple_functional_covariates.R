@@ -144,6 +144,9 @@ confint_fglm <- function(object,
 }
 
 
+cumu_baseline <- function(my_pi, t, scale, shape) {
+  my_pi * (1 - exp(-scale * t ^ shape))
+}
 
 calc_ci_frame_withsize <- function(est_list,
                                    data_list) {
@@ -268,8 +271,8 @@ calc_ci_frame_withsize <- function(est_list,
     
     theta_ci_frame_grid <- rbind(theta_ci_frame_grid, theta_ci_frame)
     beta_ci_frame_grid <- rbind(beta_ci_frame_grid, beta_ci_frame)
-    beta_ci_frame_grid_2 <- rbind(beta_ci_frame_grid, beta_ci_frame)
-    beta_ci_frame_grid_3 <- rbind(beta_ci_frame_grid, beta_ci_frame)
+    beta_ci_frame_grid_2 <- rbind(beta_ci_frame_grid_2, beta_ci_frame_2)
+    beta_ci_frame_grid_3 <- rbind(beta_ci_frame_grid_3, beta_ci_frame_3)
   }
   list(
     theta = theta_ci_frame_grid,
@@ -395,11 +398,3 @@ coverage_table.latex <- kable(
   add_header_above(c(" " = 1, labels_header$label))
 
 coverage_table.latex
-
-cat(coverage_table.latex, file = "coverage_sim_multiple.tex")
-
-
-
-
-
-
