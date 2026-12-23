@@ -1,6 +1,6 @@
 # Simulation code
 
-This folder contains the simulation code for *Functional Direct Binomial
+This branch contains the simulation code for *Functional Direct Binomial
 Regression for Right-Censored Competing Risks Data*. It includes the simulation
 settings reported in the accepted manuscript but does not include generated
 results, checkpoints, tables, or figures.
@@ -23,7 +23,7 @@ is 0.05. Each replication uses a deterministic seed.
 ## Directory structure
 
 ```text
-simulation/
+.
 ├── 01_setting1_one_functional.R
 ├── 02_setting2_three_functional.R
 ├── 03_setting3_p5.R
@@ -93,7 +93,7 @@ The manuscript defaults are used when these variables are omitted.
 
 Each script creates files under `outputs/` while it runs. These include RDS
 checkpoints and CSV summaries. `run_all.R` also records `sessionInfo()`.
-The entire `outputs/` directory is excluded by `.gitignore`, so this folder
+The entire `outputs/` directory is excluded by `.gitignore`, so this branch
 contains code only.
 
 The scripts use project-relative paths and can be run after cloning or copying
