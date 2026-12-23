@@ -1,9 +1,0 @@
-# Simulation code
-
-This branch contains simulation code for the functional generalized linear model
-with right-censored time-to-event outcomes.
-
-The core implementation of the proposed method is available in the `main`
-branch. The `simulation-runs` folder contains scripts for running the simulation
-experiments. Generated results, intermediate files, tables, and figures are not
-included in this repository.
