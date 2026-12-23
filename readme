@@ -1,5 +1,9 @@
-There are some hard code when dealing with multiple covarates, 
-for example, 5:7 because the first four are the scalar part (with intercept), and the first functional data has 3 nonzero elements.
+# Simulation code
 
-R_multiple and R folder are almost same. I changed sim_methods.R because we now generate three functional data.
+This branch contains simulation code for the functional generalized linear model
+with right-censored time-to-event outcomes.
 
+The core implementation of the proposed method is available in the `main`
+branch. The `simulation-runs` folder contains scripts for running the simulation
+experiments. Generated results, intermediate files, tables, and figures are not
+included in this repository.
