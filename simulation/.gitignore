@@ -1,0 +1,9 @@
+outputs/
+*.rds
+*.csv
+*.tex
+*.eps
+*.png
+.Rhistory
+.Rproj.user/
+.DS_Store
